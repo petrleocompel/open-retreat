@@ -73,6 +73,9 @@ class GameController {
   void onDownPlatformButton();
   void onUpPlatformButton();
   void onClickImproveTab();
+  void onClickHireTab();
+  void onHireWorkmanDown();
+  void onHireAssistantDown();
   void onPlaceButtonDown(const std::string& placeId);
   void onFixButtonDown();
   void onCleanButtonDown();

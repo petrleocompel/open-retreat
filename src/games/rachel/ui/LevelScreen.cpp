@@ -416,6 +416,21 @@ void LevelScreen::onClickImproveTab() {
   else log("[rachel] OnClickImproveTab");
 }
 
+void LevelScreen::onClickHireTab() {
+  if (sim_) sim_->onClickHireTab();
+  else log("[rachel] OnClickHireTab");
+}
+
+void LevelScreen::onHireWorkmanDown() {
+  if (sim_) sim_->onHireWorkmanDown();
+  else log("[rachel] OnHireWorkmanDown");
+}
+
+void LevelScreen::onHireAssistantDown() {
+  if (sim_) sim_->onHireAssistantDown();
+  else log("[rachel] OnHireAssistantDown");
+}
+
 void LevelScreen::onPlaceButtonDown(const std::string& placeId) {
   if (sim_) sim_->buySeat(placeId);
 }

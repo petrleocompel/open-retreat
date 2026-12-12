@@ -1,6 +1,6 @@
 #pragma once
 
-// Bamboo Island's playable loop (port/ROADMAP-M3-M7.md M4, port/ROADMAP-1TO1.md R2–R4). The numbers come from
+// Bamboo Island's playable loop (port/ROADMAP-M3-M7.md M4, port/ROADMAP-1TO1.md R2–R5). The numbers come from
 // configs/config.xml and the door, waiting spots and exit from the location's zone file. A matching station builds
 // intake_manna * client_time into a pending award and adds nirvana_points.good to the client's personal meter
 // (start_nirvana from the client XML, else the archetype). Meter 10 is purple / Ready: the client waits for the gong
@@ -12,8 +12,10 @@
 // Drink wishes keep the D1 rules. Start stations are always placed. Locations with build_station_quote all zero
 // (Bamboo) still auto-place asked-for stations for campaign breadth; Tokyo and later retreats require BUILD-tab
 // construction from the location purse. R4 adds multiseat (max_seats / seat_cost), wear/repair/clean, IMPROVEMENTS
-// furniture, and RetreatState persistence across days. The drink bar, trauma sprites and most CPP_* scene verbs are
-// not simulated.
+// furniture, and RetreatState persistence across days. R5 hires via the HIRE tab (and the zone spot), runs staff as
+// tasks (idle workers seat; busy workers finish builds first), pays salary on time_salary, and mid-day Continue
+// restores staff/purse/builds/payday clocks/client patience. The drink bar, trauma sprites and most CPP_* scene
+// verbs are not simulated.
 
 #include <functional>
 #include <optional>
@@ -170,15 +172,19 @@ struct SpaLevelPlan {
   int workerCost = 0;
   int workerSalary = 0;
   int workerSalaryEvery = 0;  // time_salary, seconds between salary deductions
-  int workerStart = 0;        // location workmans start_count; logged, not placed on the floor
+  // location <workmans start_count>. Config roster baseline only — not free hired floor staff.
+  // Rachel is a separate globals <rachel> element; putting start_count on the floor would change Bamboo L1's 420.
+  int workerStart = 0;
   int workerMax = 0;          // level workman max_count when the level sets it, else the location max
   bool workerAllow = false;   // level workman allow_employ
   int assistantCost = 0;
   int assistantSalary = 0;
   int assistantSalaryEvery = 0;
-  int assistantStart = 0;
+  int assistantStart = 0;     // location <assistants start_count>; same rule as workerStart
   int assistantMax = 0;
   bool assistantAllow = false;
+  // globals <effect_nirvana_bonus bonus>. Parsed for the staff log; apply rule is not RE'd yet (R5 residual).
+  int effectNirvanaBonus = 0;
   // Zone <workman pos="x,y, ...">. A click here hires. Empty means the hire path is off.
   std::vector<gfx::PointF> workmen;
   // <remainder_gong delay>, <nirvana_points>, <nirvana_for_pairs>, <time_bonus> from globals.
@@ -224,15 +230,30 @@ std::vector<gfx::PointF> readWaitingPoints(std::string_view zoneXml);
 
 enum class SpaEnd { None, Win, FailClients, FailKarma };
 
-// One mid-day spa, written under the current user's profile as profiles/<folder>/spa_level.txt (rachel-spa 1).
+// One mid-day spa, written under the current user's profile as profiles/<folder>/spa_level.txt (rachel-spa 2).
 // Continue reads it back (OnBeginLevelFromFile / OnBeginLevelFromPrefs). A resolved day deletes the file.
+// Version 1 files still restore clients/score/clock; v2 adds staff, purse, builds, payday epochs and patience.
 struct SpaSnapshot {
+  int version = 2;
   std::string location;
   std::string level;
   double time = 0;
   int karma = 0;
   int nirvana = 0;
   int selected = -1;
+  int purse = 0;
+  int workers = 0;
+  int assistants = 0;
+  int workerEpoch = 0;
+  int assistantEpoch = 0;
+  int chairTier = -1;
+  int tableTier = -1;
+  int platformsBuilt = 0;
+  int focusedStation = -1;
+  bool pendingPlatform = false;
+  std::string pendingStation;
+  bool hasStaff = false;  // true when v2 staff/purse lines were present
+  bool hasEquipment = false;
   struct Client {
     std::string phase;  // scheduled, waiting, serving, ready, departed, left
     int station = -1;
@@ -247,8 +268,39 @@ struct SpaSnapshot {
     int meter = 0;
     double readyLeft = 0;
     int services = 0;
+    double patience = 0;
+    double wishGate = 0;
+    bool soothed = false;
+    bool traumaApplied = false;
+    double readyAt = 0;
+    bool hasWish = false;  // v2 patience / wish fields present
+  };
+  struct Build {
+    std::string kind;  // station, platform, seat, fix, clean, chair, table, soothers
+    std::string type;
+    int cell = -1;
+    int station = -1;
+    double left = 0;
+    float x = 0, y = 0;
+    int cost = 0;
+    int seatsAfter = 0;
+  };
+  struct Station {
+    std::string type;
+    int cell = -1;
+    int seats = 1;
+    int wear = 0;
+    bool dirty = false;
+    bool broken = false;
+    bool soothers = false;
+    bool ready = true;
+    bool placed = false;
+    float x = 0, y = 0;
   };
   std::vector<Client> clients;
+  std::vector<Build> builds;
+  std::vector<Station> stations;
+  std::vector<int> readyPlatforms;
 };
 
 // "profiles/<folder>/spa_level.txt", or empty when `folder` is not a single safe path segment.
@@ -286,11 +338,16 @@ class SpaSim {
   void markDayStart();
   // IMPROVEMENTS / StationWindow natives.
   void onClickImproveTab();
+  void onClickHireTab();
+  void onHireWorkmanDown();
+  void onHireAssistantDown();
   void buySeat(const std::string& placeId);
   void fixFocusedStation();
   void cleanFocusedStation();
   void buyFurnitureChair(const std::string& id, const std::string& tier);
   void buyFurnitureTable(const std::string& id, const std::string& tier);
+  int workers() const { return workers_; }
+  int assistants() const { return assistants_; }
   // Play has begun: time starts at 0. A second start without retry is ignored.
   void start();
   // Posts the mode for the nirvana count now, if that band is higher than the one already posted.
@@ -380,6 +437,18 @@ class SpaSim {
     bool hasLog = false;
   };
 
+  struct BuildJob {
+    enum class Kind { Station, Platform, Seat, Fix, Clean, Chair, Table, Soothers } kind = Kind::Station;
+    std::string type;
+    int cell = -1;
+    int station = -1;
+    double left = 0;
+    float x = 0;
+    float y = 0;
+    int cost = 0;
+    int seatsAfter = 0;
+  };
+
   void note(const std::string& line);
   void cue(const std::string& name);
   void hud();
@@ -401,11 +470,15 @@ class SpaSim {
   void applyFurnitureBonuses(std::size_t client, int station);
   void offerSoother(std::size_t client, int station);
   void workerHelp();
+  int idleWorkers() const;
+  int buildSlots() const;
   void paySalaries();
   bool hireWorker();
   bool hireAssistant();
   bool nearStaff(float x, float y) const;
   bool pressStaff(float x, float y);
+  static const char* buildKindName(BuildJob::Kind kind);
+  static bool parseBuildKind(std::string_view name, BuildJob::Kind& kind);
   void applyTrauma(std::size_t client);
   void applyLossNirvana(std::size_t client);
   void enterNirvanaRoom(std::size_t client);
@@ -434,18 +507,6 @@ class SpaSim {
   void applyStationTune(SpaStation& s, const SpaStationKind* kind) const;
   static const char* phaseName(Phase phase);
   static char familyOf(const std::string& type);
-
-  struct BuildJob {
-    enum class Kind { Station, Platform, Seat, Fix, Clean, Chair, Table } kind = Kind::Station;
-    std::string type;
-    int cell = -1;
-    int station = -1;
-    double left = 0;
-    float x = 0;
-    float y = 0;
-    int cost = 0;
-    int seatsAfter = 0;
-  };
 
   SpaLevelPlan plan_;
   std::function<void(const std::string&)> log_;

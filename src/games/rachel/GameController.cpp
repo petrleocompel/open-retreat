@@ -546,6 +546,21 @@ void GameController::onClickImproveTab() {
   else ctx_.log.write("[rachel] OnClickImproveTab ignored");
 }
 
+void GameController::onClickHireTab() {
+  if (spa_) spa_->onClickHireTab();
+  else ctx_.log.write("[rachel] OnClickHireTab ignored");
+}
+
+void GameController::onHireWorkmanDown() {
+  if (spa_) spa_->onHireWorkmanDown();
+  else ctx_.log.write("[rachel] OnHireWorkmanDown ignored");
+}
+
+void GameController::onHireAssistantDown() {
+  if (spa_) spa_->onHireAssistantDown();
+  else ctx_.log.write("[rachel] OnHireAssistantDown ignored");
+}
+
 void GameController::onPlaceButtonDown(const std::string& placeId) {
   if (spa_) spa_->onPlaceButtonDown(placeId);
 }

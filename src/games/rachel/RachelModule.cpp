@@ -133,6 +133,18 @@ void clickImproveTab(ScriptContext& ctx) {
   if (auto* game = controller(ctx)) game->onClickImproveTab();
 }
 
+void clickHireTab(ScriptContext& ctx) {
+  if (auto* game = controller(ctx)) game->onClickHireTab();
+}
+
+void hireWorkmanDown(ScriptContext& ctx) {
+  if (auto* game = controller(ctx)) game->onHireWorkmanDown();
+}
+
+void hireAssistantDown(ScriptContext& ctx) {
+  if (auto* game = controller(ctx)) game->onHireAssistantDown();
+}
+
 void placeButtonDown(ScriptContext& ctx, std::string placeId, std::string) {
   if (auto* game = controller(ctx)) game->onPlaceButtonDown(placeId);
 }
@@ -402,6 +414,9 @@ class RachelModule : public script::GameModule {
     script::bind<downPlatformButton>(L, ctx, "OnDownPlatformButton");
     script::bind<upPlatformButton>(L, ctx, "OnUpPlatformButton");
     script::bind<clickImproveTab>(L, ctx, "OnClickImproveTab");
+    script::bind<clickHireTab>(L, ctx, "OnClickHireTab");
+    script::bind<hireWorkmanDown>(L, ctx, "OnHireWorkmanDown");
+    script::bind<hireAssistantDown>(L, ctx, "OnHireAssistantDown");
     script::bind<placeButtonDown>(L, ctx, "OnPlaceButtonDown");
     script::bind<fixButtonDown>(L, ctx, "OnFixButtonDown");
     script::bind<cleanButtonDown>(L, ctx, "OnCleanButtonDown");
@@ -433,9 +448,6 @@ class RachelModule : public script::GameModule {
           "LocationCollapsed",
           "EndLevelAnimStageCompleted",
           "OpenStartBuildings",
-          "OnClickHireTab",
-          "OnHireWorkmanDown",
-          "OnHireAssistantDown",
           "OnBuildButtonDown",
           "OnBuyStationSoothers",
           "OnBuyPowerButton",

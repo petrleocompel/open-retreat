@@ -394,6 +394,9 @@ SpaLevelPlan readSpaLevel(std::string_view xml, std::string_view locationId, std
       out.assistantSalary = attrInt(assistant, "salary", out.assistantSalary);
       out.assistantSalaryEvery = attrInt(assistant, "time_salary", out.assistantSalaryEvery);
     }
+    if (const pugi::xml_node bonusNir = childNamed(globals, "effect_nirvana_bonus")) {
+      out.effectNirvanaBonus = attrInt(bonusNir, "bonus", out.effectNirvanaBonus);
+    }
     for (pugi::xml_node station = childNamed(globals, "stations").child("station"); station;
          station = station.next_sibling("station")) {
       const std::string id = station.attribute("id").value();
@@ -991,10 +994,56 @@ bool SpaSim::pressBuild(float x, float y) {
   return true;
 }
 
+const char* SpaSim::buildKindName(BuildJob::Kind kind) {
+  switch (kind) {
+    case BuildJob::Kind::Station: return "station";
+    case BuildJob::Kind::Platform: return "platform";
+    case BuildJob::Kind::Seat: return "seat";
+    case BuildJob::Kind::Fix: return "fix";
+    case BuildJob::Kind::Clean: return "clean";
+    case BuildJob::Kind::Chair: return "chair";
+    case BuildJob::Kind::Table: return "table";
+    case BuildJob::Kind::Soothers: return "soothers";
+  }
+  return "station";
+}
+
+bool SpaSim::parseBuildKind(std::string_view name, BuildJob::Kind& kind) {
+  if (name == "station") kind = BuildJob::Kind::Station;
+  else if (name == "platform") kind = BuildJob::Kind::Platform;
+  else if (name == "seat") kind = BuildJob::Kind::Seat;
+  else if (name == "fix") kind = BuildJob::Kind::Fix;
+  else if (name == "clean") kind = BuildJob::Kind::Clean;
+  else if (name == "chair") kind = BuildJob::Kind::Chair;
+  else if (name == "table") kind = BuildJob::Kind::Table;
+  else if (name == "soothers") kind = BuildJob::Kind::Soothers;
+  else return false;
+  return true;
+}
+
+int SpaSim::buildSlots() const {
+  // Unhired days keep the prior parallel build behaviour (Rachel / scene). Hired workers cap concurrency.
+  if (workers_ <= 0) return static_cast<int>(builds_.size());
+  return workers_;
+}
+
+int SpaSim::idleWorkers() const {
+  if (workers_ <= 0) return 0;
+  const int busy = std::min(static_cast<int>(builds_.size()), workers_);
+  return std::max(0, workers_ - busy);
+}
+
 void SpaSim::tickBuilds(double dt) {
   if (builds_.empty()) return;
+  const int slots = buildSlots();
   std::vector<BuildJob> rest;
+  int active = 0;
   for (BuildJob& job : builds_) {
+    if (active >= slots) {
+      rest.push_back(job);
+      continue;
+    }
+    ++active;
     job.left -= dt;
     if (job.left > 0.001) {
       rest.push_back(job);
@@ -1007,16 +1056,22 @@ void SpaSim::tickBuilds(double dt) {
       if (onPlatformReady_) onPlatformReady_(job.cell, job.x, job.y);
       continue;
     }
-    for (SpaStation& s : plan_.stations) {
-      if (s.type != job.type || s.cell != job.cell) continue;
-      s.ready = true;
-      s.placed = true;
-      s.x = job.x;
-      s.y = job.y;
-      note("[rachel] build complete station " + s.type + " cell=" + std::to_string(s.cell) + " OnStationCompleted");
-      if (onStationReady_) onStationReady_(s);
-      break;
+    if (job.kind == BuildJob::Kind::Station) {
+      for (SpaStation& s : plan_.stations) {
+        if (s.type != job.type || s.cell != job.cell) continue;
+        s.ready = true;
+        s.placed = true;
+        s.x = job.x;
+        s.y = job.y;
+        note("[rachel] build complete station " + s.type + " cell=" + std::to_string(s.cell) + " OnStationCompleted");
+        if (onStationReady_) onStationReady_(s);
+        break;
+      }
+      continue;
     }
+    // Seat / fix / clean / furniture / soothers complete logs are emitted by their buy paths today.
+    note(std::string("[rachel] build complete ") + buildKindName(job.kind) +
+         (job.type.empty() ? "" : " " + job.type));
   }
   builds_ = std::move(rest);
 }
@@ -1186,14 +1241,16 @@ void SpaSim::start() {
   time_ = 0;
   note("[rachel] clock started");
   if (plan_.workerCost || plan_.assistantCost || plan_.purse || plan_.workerAllow || plan_.assistantAllow ||
-      plan_.workerMax || plan_.assistantMax) {
-    char buf[320];
+      plan_.workerMax || plan_.assistantMax || plan_.effectNirvanaBonus) {
+    char buf[400];
     std::snprintf(buf, sizeof buf,
                   "[rachel] staff worker cost=%d salary=%d time_salary=%d start=%d max=%d allow=%d "
-                  "assistant cost=%d salary=%d time_salary=%d start=%d max=%d allow=%d purse=%d",
+                  "assistant cost=%d salary=%d time_salary=%d start=%d max=%d allow=%d purse=%d "
+                  "effect_nirvana_bonus=%d floor=0",
                   plan_.workerCost, plan_.workerSalary, plan_.workerSalaryEvery, plan_.workerStart, plan_.workerMax,
                   plan_.workerAllow ? 1 : 0, plan_.assistantCost, plan_.assistantSalary, plan_.assistantSalaryEvery,
-                  plan_.assistantStart, plan_.assistantMax, plan_.assistantAllow ? 1 : 0, purse_);
+                  plan_.assistantStart, plan_.assistantMax, plan_.assistantAllow ? 1 : 0, purse_,
+                  plan_.effectNirvanaBonus);
     note(buf);
   }
   {
@@ -1726,18 +1783,53 @@ std::string spaSnapshotRel(std::string_view folder) {
 }
 
 std::string writeSpaSnapshot(const SpaSnapshot& snap) {
-  char buf[640];
-  std::snprintf(buf, sizeof buf, "rachel-spa 1\nlocation %s\nlevel %s\ntime %.3f\nkarma %d\nnirvana %d\nselected %d\n",
-                snap.location.c_str(), snap.level.c_str(), snap.time, snap.karma, snap.nirvana, snap.selected);
+  char buf[720];
+  const int ver = snap.version >= 2 ? 2 : 1;
+  std::snprintf(buf, sizeof buf, "rachel-spa %d\nlocation %s\nlevel %s\ntime %.3f\nkarma %d\nnirvana %d\nselected %d\n",
+                ver, snap.location.c_str(), snap.level.c_str(), snap.time, snap.karma, snap.nirvana, snap.selected);
   std::string out = buf;
+  if (ver >= 2) {
+    std::snprintf(buf, sizeof buf,
+                  "purse %d\nworkers %d\nassistants %d\nworker_epoch %d\nassistant_epoch %d\nchair %d\ntable %d\n"
+                  "platforms_built %d\nfocused %d\npending_platform %d\npending_station %s\n",
+                  snap.purse, snap.workers, snap.assistants, snap.workerEpoch, snap.assistantEpoch, snap.chairTier,
+                  snap.tableTier, snap.platformsBuilt, snap.focusedStation, snap.pendingPlatform ? 1 : 0,
+                  snap.pendingStation.empty() ? "-" : snap.pendingStation.c_str());
+    out += buf;
+    for (int cell : snap.readyPlatforms) {
+      std::snprintf(buf, sizeof buf, "platform cell=%d ready=1\n", cell);
+      out += buf;
+    }
+    for (const SpaSnapshot::Station& s : snap.stations) {
+      std::snprintf(buf, sizeof buf,
+                    "station type=%s cell=%d seats=%d wear=%d dirty=%d broken=%d soothers=%d ready=%d placed=%d x=%.1f "
+                    "y=%.1f\n",
+                    s.type.c_str(), s.cell, s.seats, s.wear, s.dirty ? 1 : 0, s.broken ? 1 : 0, s.soothers ? 1 : 0,
+                    s.ready ? 1 : 0, s.placed ? 1 : 0, s.x, s.y);
+      out += buf;
+    }
+    for (const SpaSnapshot::Build& b : snap.builds) {
+      std::snprintf(buf, sizeof buf,
+                    "build kind=%s type=%s cell=%d station=%d left=%.3f x=%.1f y=%.1f cost=%d seats=%d\n",
+                    b.kind.c_str(), b.type.empty() ? "-" : b.type.c_str(), b.cell, b.station, b.left, b.x, b.y, b.cost,
+                    b.seatsAfter);
+      out += buf;
+    }
+  }
   for (std::size_t i = 0; i < snap.clients.size(); ++i) {
     const SpaSnapshot::Client& c = snap.clients[i];
     std::snprintf(buf, sizeof buf,
                   "client %zu phase %s station %d serve %.3f award %d x %.3f y %.3f shown %d walking %d dx %.3f dy %.3f "
-                  "fx %.3f fy %.3f gx %.3f gy %.3f left %.3f dur %.3f meter %d ready %.3f services %d\n",
+                  "fx %.3f fy %.3f gx %.3f gy %.3f left %.3f dur %.3f meter %d ready %.3f services %d",
                   i, c.phase.c_str(), c.station, c.serveLeft, c.award, c.x, c.y, c.shown ? 1 : 0, c.walking ? 1 : 0, c.dirX,
                   c.dirY, c.fromX, c.fromY, c.goalX, c.goalY, c.walkLeft, c.walkDur, c.meter, c.readyLeft, c.services);
     out += buf;
+    if (ver >= 2) {
+      std::snprintf(buf, sizeof buf, " patience %.3f wish %.3f soothed %d trauma %d ready_at %.3f", c.patience, c.wishGate,
+                    c.soothed ? 1 : 0, c.traumaApplied ? 1 : 0, c.readyAt);
+      out += buf;
+    }
+    out += '\n';
   }
   return out;
 }
@@ -1767,8 +1859,15 @@ bool word(std::istream& in, const char* expect) {
 
 std::optional<SpaSnapshot> readSpaSnapshot(std::string_view text) {
   const std::vector<std::string> lines = snapshotLines(text);
-  if (lines.empty() || lines[0] != "rachel-spa 1") return std::nullopt;
+  if (lines.empty()) return std::nullopt;
+  int version = 0;
+  {
+    std::istringstream head(lines[0]);
+    std::string tag;
+    if (!(head >> tag >> version) || tag != "rachel-spa" || (version != 1 && version != 2)) return std::nullopt;
+  }
   SpaSnapshot snap;
+  snap.version = version;
   bool sawTime = false, sawKarma = false, sawNirvana = false, sawSelected = false;
   int expect = 0;
   for (std::size_t li = 1; li < lines.size(); ++li) {
@@ -1792,6 +1891,89 @@ std::optional<SpaSnapshot> readSpaSnapshot(std::string_view text) {
     } else if (key == "selected") {
       if (!(in >> snap.selected)) return std::nullopt;
       sawSelected = true;
+    } else if (key == "purse") {
+      if (!(in >> snap.purse)) return std::nullopt;
+      snap.hasStaff = true;
+    } else if (key == "workers") {
+      if (!(in >> snap.workers)) return std::nullopt;
+      snap.hasStaff = true;
+    } else if (key == "assistants") {
+      if (!(in >> snap.assistants)) return std::nullopt;
+      snap.hasStaff = true;
+    } else if (key == "worker_epoch") {
+      if (!(in >> snap.workerEpoch)) return std::nullopt;
+      snap.hasStaff = true;
+    } else if (key == "assistant_epoch") {
+      if (!(in >> snap.assistantEpoch)) return std::nullopt;
+      snap.hasStaff = true;
+    } else if (key == "chair") {
+      if (!(in >> snap.chairTier)) return std::nullopt;
+    } else if (key == "table") {
+      if (!(in >> snap.tableTier)) return std::nullopt;
+    } else if (key == "platforms_built") {
+      if (!(in >> snap.platformsBuilt)) return std::nullopt;
+    } else if (key == "focused") {
+      if (!(in >> snap.focusedStation)) return std::nullopt;
+    } else if (key == "pending_platform") {
+      int v = 0;
+      if (!(in >> v)) return std::nullopt;
+      snap.pendingPlatform = v != 0;
+    } else if (key == "pending_station") {
+      if (!(in >> snap.pendingStation)) return std::nullopt;
+      if (snap.pendingStation == "-") snap.pendingStation.clear();
+    } else if (key == "platform") {
+      // platform cell=N ready=1
+      std::string cellTok, readyTok;
+      if (!(in >> cellTok >> readyTok)) return std::nullopt;
+      if (cellTok.rfind("cell=", 0) != 0 || readyTok.rfind("ready=", 0) != 0) return std::nullopt;
+      snap.readyPlatforms.push_back(std::atoi(cellTok.c_str() + 5));
+      snap.hasEquipment = true;
+    } else if (key == "station") {
+      SpaSnapshot::Station s;
+      std::string typeTok, cellTok, seatsTok, wearTok, dirtyTok, brokenTok, soothTok, readyTok, placedTok, xTok, yTok;
+      if (!(in >> typeTok >> cellTok >> seatsTok >> wearTok >> dirtyTok >> brokenTok >> soothTok >> readyTok >> placedTok >>
+            xTok >> yTok))
+        return std::nullopt;
+      auto after = [](const std::string& tok, const char* prefix) -> std::string {
+        const std::size_t n = std::strlen(prefix);
+        return tok.size() > n && tok.compare(0, n, prefix) == 0 ? tok.substr(n) : std::string();
+      };
+      s.type = after(typeTok, "type=");
+      s.cell = std::atoi(after(cellTok, "cell=").c_str());
+      s.seats = std::atoi(after(seatsTok, "seats=").c_str());
+      s.wear = std::atoi(after(wearTok, "wear=").c_str());
+      s.dirty = std::atoi(after(dirtyTok, "dirty=").c_str()) != 0;
+      s.broken = std::atoi(after(brokenTok, "broken=").c_str()) != 0;
+      s.soothers = std::atoi(after(soothTok, "soothers=").c_str()) != 0;
+      s.ready = std::atoi(after(readyTok, "ready=").c_str()) != 0;
+      s.placed = std::atoi(after(placedTok, "placed=").c_str()) != 0;
+      s.x = static_cast<float>(std::atof(after(xTok, "x=").c_str()));
+      s.y = static_cast<float>(std::atof(after(yTok, "y=").c_str()));
+      if (s.type.empty()) return std::nullopt;
+      snap.stations.push_back(std::move(s));
+      snap.hasEquipment = true;
+    } else if (key == "build") {
+      SpaSnapshot::Build b;
+      std::string kindTok, typeTok, cellTok, stationTok, leftTok, xTok, yTok, costTok, seatsTok;
+      if (!(in >> kindTok >> typeTok >> cellTok >> stationTok >> leftTok >> xTok >> yTok >> costTok >> seatsTok))
+        return std::nullopt;
+      auto after = [](const std::string& tok, const char* prefix) -> std::string {
+        const std::size_t n = std::strlen(prefix);
+        return tok.size() > n && tok.compare(0, n, prefix) == 0 ? tok.substr(n) : std::string();
+      };
+      b.kind = after(kindTok, "kind=");
+      b.type = after(typeTok, "type=");
+      if (b.type == "-") b.type.clear();
+      b.cell = std::atoi(after(cellTok, "cell=").c_str());
+      b.station = std::atoi(after(stationTok, "station=").c_str());
+      b.left = std::atof(after(leftTok, "left=").c_str());
+      b.x = static_cast<float>(std::atof(after(xTok, "x=").c_str()));
+      b.y = static_cast<float>(std::atof(after(yTok, "y=").c_str()));
+      b.cost = std::atoi(after(costTok, "cost=").c_str());
+      b.seatsAfter = std::atoi(after(seatsTok, "seats=").c_str());
+      if (b.kind.empty()) return std::nullopt;
+      snap.builds.push_back(std::move(b));
+      snap.hasEquipment = true;
     } else if (key == "client") {
       SpaSnapshot::Client c;
       int index = -1, shown = 0, walking = 0;
@@ -1807,6 +1989,16 @@ std::optional<SpaSnapshot> readSpaSnapshot(std::string_view text) {
       if (word(in, "meter")) {
         if (!(in >> c.meter) || !word(in, "ready") || !(in >> c.readyLeft) || !word(in, "services") || !(in >> c.services))
           return std::nullopt;
+      }
+      // R5 wish / patience fields.
+      if (word(in, "patience")) {
+        int soothed = 0, trauma = 0;
+        if (!(in >> c.patience) || !word(in, "wish") || !(in >> c.wishGate) || !word(in, "soothed") || !(in >> soothed) ||
+            !word(in, "trauma") || !(in >> trauma) || !word(in, "ready_at") || !(in >> c.readyAt))
+          return std::nullopt;
+        c.soothed = soothed != 0;
+        c.traumaApplied = trauma != 0;
+        c.hasWish = true;
       }
       if (index != expect) return std::nullopt;
       if (c.phase != "scheduled" && c.phase != "waiting" && c.phase != "serving" && c.phase != "ready" &&
@@ -1851,7 +2043,9 @@ bool SpaSim::nearFinish(float x, float y) const {
 }
 
 std::string SpaSim::resumeKey() const {
-  std::string key = std::to_string(karma_) + "/" + std::to_string(nirvana_) + "/" + std::to_string(selected_);
+  std::string key = std::to_string(karma_) + "/" + std::to_string(nirvana_) + "/" + std::to_string(selected_) + "/" +
+                    std::to_string(purse_) + "/" + std::to_string(workers_) + "/" + std::to_string(assistants_) + "/" +
+                    std::to_string(builds_.size());
   for (const ClientRun& r : runs_) {
     key += "|";
     key += phaseName(r.phase);
@@ -1864,12 +2058,58 @@ std::string SpaSim::resumeKey() const {
 
 SpaSnapshot SpaSim::capture(const std::string& location, const std::string& level) const {
   SpaSnapshot snap;
+  snap.version = 2;
   snap.location = location;
   snap.level = level;
   snap.time = time_;
   snap.karma = karma_;
   snap.nirvana = nirvana_;
   snap.selected = selected_;
+  snap.purse = purse_;
+  snap.workers = workers_;
+  snap.assistants = assistants_;
+  snap.workerEpoch = workerEpoch_;
+  snap.assistantEpoch = assistantEpoch_;
+  snap.chairTier = chairTier_;
+  snap.tableTier = tableTier_;
+  snap.platformsBuilt = platformsBuilt_;
+  snap.focusedStation = focusedStation_;
+  snap.pendingPlatform = pendingPlatform_;
+  snap.pendingStation = pendingStation_;
+  snap.hasStaff = true;
+  snap.hasEquipment = true;
+  for (std::size_t cell = 0; cell < platformReady_.size(); ++cell) {
+    if (platformReady_[cell]) snap.readyPlatforms.push_back(static_cast<int>(cell));
+  }
+  for (std::size_t i = 0; i < plan_.stations.size(); ++i) {
+    const SpaStation& s = plan_.stations[i];
+    SpaSnapshot::Station st;
+    st.type = s.type;
+    st.cell = s.cell;
+    st.seats = s.seats;
+    st.wear = s.wear;
+    st.dirty = s.dirty;
+    st.broken = s.broken;
+    st.soothers = i < soothers_.size() && soothers_[i] != 0;
+    st.ready = s.ready;
+    st.placed = s.placed;
+    st.x = s.x;
+    st.y = s.y;
+    snap.stations.push_back(std::move(st));
+  }
+  for (const BuildJob& job : builds_) {
+    SpaSnapshot::Build b;
+    b.kind = buildKindName(job.kind);
+    b.type = job.type;
+    b.cell = job.cell;
+    b.station = job.station;
+    b.left = job.left;
+    b.x = job.x;
+    b.y = job.y;
+    b.cost = job.cost;
+    b.seatsAfter = job.seatsAfter;
+    snap.builds.push_back(std::move(b));
+  }
   snap.clients.reserve(runs_.size());
   for (const ClientRun& r : runs_) {
     SpaSnapshot::Client c;
@@ -1892,6 +2132,12 @@ SpaSnapshot SpaSim::capture(const std::string& location, const std::string& leve
     c.meter = r.meter;
     c.readyLeft = r.readyLeft;
     c.services = r.services;
+    c.patience = r.patience;
+    c.wishGate = r.wishGate;
+    c.soothed = r.soothed;
+    c.traumaApplied = r.traumaApplied;
+    c.readyAt = r.readyAt;
+    c.hasWish = true;
     snap.clients.push_back(std::move(c));
   }
   return snap;
@@ -1900,6 +2146,50 @@ SpaSnapshot SpaSim::capture(const std::string& location, const std::string& leve
 bool SpaSim::restore(const SpaSnapshot& snap) {
   if (startedOnce_ || stopped_ || snap.clients.size() != runs_.size()) return false;
   if (snap.time < 0) return false;
+
+  if (snap.hasEquipment && !snap.stations.empty()) {
+    RetreatState mid;
+    mid.location = dayStart_.location;
+    mid.purse = snap.hasStaff ? snap.purse : purse_;
+    mid.chairTier = snap.chairTier;
+    mid.tableTier = snap.tableTier;
+    mid.readyPlatforms = snap.readyPlatforms;
+    for (const SpaSnapshot::Station& st : snap.stations) {
+      RetreatStation rs;
+      rs.type = st.type;
+      rs.cell = st.cell;
+      rs.seats = st.seats;
+      rs.wear = st.wear;
+      rs.dirty = st.dirty;
+      rs.broken = st.broken;
+      rs.soothers = st.soothers;
+      rs.ready = st.ready;
+      rs.placed = st.placed;
+      rs.x = st.x;
+      rs.y = st.y;
+      mid.stations.push_back(std::move(rs));
+    }
+    applyRetreatState(mid);
+    platformsBuilt_ = snap.platformsBuilt;
+    focusedStation_ = snap.focusedStation;
+    pendingPlatform_ = snap.pendingPlatform;
+    pendingStation_ = snap.pendingStation;
+    builds_.clear();
+    for (const SpaSnapshot::Build& b : snap.builds) {
+      BuildJob job;
+      if (!parseBuildKind(b.kind, job.kind)) continue;
+      job.type = b.type;
+      job.cell = b.cell;
+      job.station = b.station;
+      job.left = b.left;
+      job.x = b.x;
+      job.y = b.y;
+      job.cost = b.cost;
+      job.seatsAfter = b.seatsAfter;
+      builds_.push_back(std::move(job));
+    }
+  }
+
   std::vector<ClientRun> next(runs_.size());
   std::vector<std::vector<int>> occ = seats_;
   for (auto& row : occ) std::fill(row.begin(), row.end(), -1);
@@ -1940,14 +2230,22 @@ bool SpaSim::restore(const SpaSnapshot& snap) {
     r.meter = c.meter > 0 ? c.meter : plan_.clients[i].startNirvana;
     r.readyLeft = c.readyLeft;
     r.services = c.services;
+    if (c.hasWish) {
+      r.patience = c.patience;
+      r.wishGate = c.wishGate;
+      r.soothed = c.soothed;
+      r.traumaApplied = c.traumaApplied;
+      r.readyAt = c.readyAt;
+    } else {
+      r.patience = plan_.clients[i].patience;
+      if (r.phase != Phase::Scheduled) {
+        r.patience = patienceAfterTrauma(plan_.clients[i]);
+        r.traumaApplied = true;
+      }
+    }
     if (r.phase == Phase::Ready) {
       if (r.readyLeft <= 0) r.readyLeft = plan_.gongDelay;
-      r.readyAt = snap.time;
-    }
-    r.patience = plan_.clients[i].patience;
-    if (r.phase != Phase::Scheduled) {
-      r.patience = patienceAfterTrauma(plan_.clients[i]);
-      r.traumaApplied = true;
+      if (r.readyAt <= 0) r.readyAt = snap.time;
     }
     r.hasLog = true;
     r.logX = rounded(c.x);
@@ -1960,6 +2258,13 @@ bool SpaSim::restore(const SpaSnapshot& snap) {
   time_ = snap.time;
   karma_ = snap.karma;
   nirvana_ = snap.nirvana;
+  if (snap.hasStaff) {
+    purse_ = snap.purse;
+    workers_ = snap.workers;
+    assistants_ = snap.assistants;
+    workerEpoch_ = snap.workerEpoch;
+    assistantEpoch_ = snap.assistantEpoch;
+  }
   startedOnce_ = true;
   playing_ = true;
   stopped_ = false;
@@ -1969,9 +2274,10 @@ bool SpaSim::restore(const SpaSnapshot& snap) {
   hudNirvana_ = -1;
   goalsNoted_ = goalsMet();
   rebuildNirvanaRoom();
-  char buf[160];
-  std::snprintf(buf, sizeof buf, "[rachel] restore clients=%zu karma=%d nirvana=%d t=%.1f", runs_.size(), karma_, nirvana_,
-                time_);
+  char buf[220];
+  std::snprintf(buf, sizeof buf,
+                "[rachel] restore clients=%zu karma=%d nirvana=%d t=%.1f purse=%d workers=%d assistants=%d builds=%zu",
+                runs_.size(), karma_, nirvana_, time_, purse_, workers_, assistants_, builds_.size());
   note(buf);
   for (std::size_t i = 0; i < runs_.size(); ++i) {
     const ClientRun& r = runs_[i];
@@ -2126,8 +2432,12 @@ void SpaSim::applyStaffBonuses(std::size_t client, int station) {
 }
 
 void SpaSim::workerHelp() {
+  // Hired workers seat waiting clients only while idle. Active builds consume worker slots first, so a mid-build
+  // day does not auto-seat every tick forever. Assistants stay passive (mentoting tip on assign).
   if (!playing_ || workers_ <= 0) return;
-  for (std::size_t i = 0; i < runs_.size(); ++i) {
+  int idle = idleWorkers();
+  if (idle <= 0) return;
+  for (std::size_t i = 0; i < runs_.size() && idle > 0; ++i) {
     if (runs_[i].phase != Phase::Waiting) continue;
     int best = -1;
     int bestPay = -1;
@@ -2141,11 +2451,25 @@ void SpaSim::workerHelp() {
         best = static_cast<int>(s);
       }
     }
-    if (best >= 0) {
-      tryAssign(static_cast<int>(i), best);
-      return;
-    }
+    if (best < 0) continue;
+    tryAssign(static_cast<int>(i), best);
+    if (runs_[i].phase != Phase::Serving) continue;
+    note("[rachel] staff task seat client " + std::to_string(i) + " station " +
+         plan_.stations[static_cast<std::size_t>(best)].type + " idle=" + std::to_string(idle));
+    --idle;
   }
+}
+
+void SpaSim::onClickHireTab() { note("[rachel] OnClickHireTab"); }
+
+void SpaSim::onHireWorkmanDown() {
+  note("[rachel] OnHireWorkmanDown");
+  hireWorker();
+}
+
+void SpaSim::onHireAssistantDown() {
+  note("[rachel] OnHireAssistantDown");
+  hireAssistant();
 }
 
 bool SpaSim::press(float x, float y) {

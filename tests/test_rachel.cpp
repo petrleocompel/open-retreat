@@ -1347,6 +1347,70 @@ TEST_CASE("rachel spa: nirvana room xml, step modes and loss_nirvana") {
   CHECK(band.nirvana() == 11);
 }
 
+TEST_CASE("rachel spa: mid-day snapshot restores staff, purse and payday epoch") {
+  const char* xml =
+      "<configs><globals>"
+      "<worker worker_cost=\"450\" salary=\"6\" time_salary=\"60\"/>"
+      "<assistant assistant_cost=\"450\" salary=\"6\" time_salary=\"60\"/>"
+      "<effect_nirvana_bonus bonus=\"100\"/>"
+      "<stations><station id=\"R4\" client_time=\"10\" intake_manna=\"12\" sooters_cost=\"240\"/></stations>"
+      "<clients><housewife><tips><positive assist=\"1\" mentoting=\"1\" effect_nirvana=\"1\"/></tips></housewife></clients>"
+      "</globals><locations><location id=\"location00\">"
+      "<manna value=\"4000\"/>"
+      "<workmans start_count=\"1\" max_count=\"4\"/>"
+      "<assistants start_count=\"1\" max_count=\"4\"/>"
+      "<start_stations><station type=\"R4\" cell=\"5\"/></start_stations>"
+      "<levels><level id=\"level00\"><day_time value=\"200\"/>"
+      "<workman max_count=\"3\" allow_employ=\"1\"/>"
+      "<assistant max_count=\"3\" allow_employ=\"1\"/>"
+      "<clients><client type=\"housewife\" arrive_time=\"500\" station=\"R4\">"
+      "<correct_station value=\"20\"/></client></clients>"
+      "<goals><client_nirvana value=\"3\"/><karma value=\"1000\"/></goals>"
+      "</level></levels></location></locations></configs>";
+  games::rachel::SpaLevelPlan plan = games::rachel::readSpaLevel(xml, "location00", "level00");
+  CHECK(plan.effectNirvanaBonus == 100);
+  CHECK(plan.workerStart == 1);
+  plan.waiting = {{10, 10}};
+  plan.workmen = {{400, 400}};
+  armOneServiceLoop(plan);
+
+  std::vector<std::string> lines;
+  games::rachel::SpaSim sim(plan, [&](const std::string& line) { lines.push_back(line); });
+  sim.placeStation("R4", 100, 100);
+  sim.start();
+  sim.onHireWorkmanDown();
+  sim.onHireAssistantDown();
+  sim.tick(30);
+  CHECK(sim.workers() == 1);
+  CHECK(sim.assistants() == 1);
+  CHECK(sim.purse() == 3100);
+  const games::rachel::SpaSnapshot taken = sim.capture("location00", "level00");
+  CHECK(taken.version == 2);
+  CHECK(taken.workers == 1);
+  CHECK(taken.assistants == 1);
+  CHECK(taken.purse == 3100);
+  const std::string text = games::rachel::writeSpaSnapshot(taken);
+  CHECK(text.find("rachel-spa 2\n") == 0);
+  CHECK(text.find("workers 1\n") != std::string::npos);
+  CHECK(text.find("worker_epoch ") != std::string::npos);
+  const std::optional<games::rachel::SpaSnapshot> back = games::rachel::readSpaSnapshot(text);
+  REQUIRE(back);
+  CHECK(back->hasStaff);
+  CHECK(back->workers == 1);
+
+  games::rachel::SpaSim again(plan, [&](const std::string& line) { lines.push_back(line); });
+  again.placeStation("R4", 100, 100);
+  REQUIRE(again.restore(*back));
+  CHECK(again.workers() == 1);
+  CHECK(again.assistants() == 1);
+  CHECK(again.purse() == 3100);
+  again.tick(30);
+  bool paid = false;
+  for (const std::string& line : lines)
+    paid = paid || line.find("[rachel] worker salary -6") != std::string::npos;
+  CHECK(paid);
+}
+
 TEST_CASE("rachel spa: a hired worker builds soothers and an assistant adds mentoting") {
   const char* xml =
       "<configs><globals>"

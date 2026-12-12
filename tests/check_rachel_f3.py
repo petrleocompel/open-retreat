@@ -110,7 +110,8 @@ require("[debug] [rachel] prefs flushed" in mid, "confirmed quit did not flush p
 snap = mid_user / "profiles" / "Avery" / "spa_level.txt"
 require(snap.is_file(), "spa_level.txt was not written", mid_log)
 saved = snap.read_text(encoding="utf-8")
-require(saved.startswith("rachel-spa 1\n"), "snapshot header is wrong", mid_log)
+require(saved.startswith("rachel-spa 2\n") or saved.startswith("rachel-spa 1\n"),
+        "snapshot header is wrong", mid_log)
 require("location location00" in saved and "level level00" in saved, "snapshot is not Bamboo L1", mid_log)
 require("karma 120" in saved and "nirvana 1" in saved, "snapshot did not keep 120/1", mid_log)
 require("phase departed" in saved or "phase serving" in saved, "snapshot has no served client", mid_log)
