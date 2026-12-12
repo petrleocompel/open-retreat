@@ -88,16 +88,18 @@ namespace {
 // depend on the variant, so a caller trying several variants builds the index once.
 std::string matchVariant(const FinderVariant& variant, const assets::AssetFS& fsAssets, const std::string& assetsDir) {
   std::string why;
-  const script::GameModule& module = games::detectGame(fsAssets, {}, why);
+  // Pointer, not a reference: GCC 13's -Wdangling-reference false-positives a const& bound to
+  // detectGame's const& return (the modules are static; App.cpp uses the same shape).
+  const script::GameModule* module = &games::detectGame(fsAssets, {}, why);
   const bool isReforged = fsAssets.exists("community/account.lua");
-  if (std::string(module.profile().id) != variant.moduleId)
-    return "this folder holds " + std::string(module.profile().windowTitle) + ", not " + variant.title +
+  if (std::string(module->profile().id) != variant.moduleId)
+    return "this folder holds " + std::string(module->profile().windowTitle) + ", not " + variant.title +
            " (" + why + ")";
-  if (module.profile().id == std::string("choc3") && isReforged != variant.reforged)
+  if (module->profile().id == std::string("choc3") && isReforged != variant.reforged)
     return std::string(variant.reforged ? "this is the original Chocolatier 3, not the Reforged tree"
                                         : "this is the Reforged community tree, not the original Chocolatier 3");
-  if (!fsAssets.exists(module.profile().mainloop))
-    return "no game scripts in '" + assetsDir + "' (" + std::string(module.profile().mainloop) + " is missing)";
+  if (!fsAssets.exists(module->profile().mainloop))
+    return "no game scripts in '" + assetsDir + "' (" + std::string(module->profile().mainloop) + " is missing)";
   return {};
 }
 
