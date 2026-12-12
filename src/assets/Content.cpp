@@ -49,7 +49,10 @@ KeyValues loadSettings(const AssetFS& fs, Warnings* w) {
 
 std::vector<std::pair<std::string, std::string>> readExcelRows(const Xml& xml) {
   std::vector<std::pair<std::string, std::string>> rows;
-  auto table = xml.root().child("Worksheet").child("Table");
+  // Some SpreadsheetML exporters qualify only the worksheet with the ss namespace.
+  auto sheet = xml.root().child("Worksheet");
+  if (!sheet) sheet = xml.root().child("ss:Worksheet");
+  auto table = sheet.child("Table");
   for (auto row : table.children("Row")) {
     std::string cells[2];
     int i = 0;

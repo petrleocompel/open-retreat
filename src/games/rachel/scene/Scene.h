@@ -84,7 +84,7 @@ class Scene {
   bool setState(SceneObject& obj, const std::string& state);
   bool setState(std::string_view id, const std::string& state);
   // A <set>: the target found from `owner`, its state (st) changed, then the other attributes written.
-  void applySet(const SceneObject* owner, const SetDoc& set);
+  void applySet(SceneObject* owner, const SetDoc& set);
   // Advances every animator to `nowMs`; an object whose `sc` animator finished moves to its `sn` state.
   void update(double nowMs);
   double now() const { return now_; }

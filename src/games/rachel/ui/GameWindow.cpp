@@ -42,7 +42,14 @@ void GameWindow::onMouseLeave() {
 
 std::string GameWindow::detail() const {
   const SceneScreen* s = controller_.active();
-  return " fsm=" + std::to_string(controller_.state()) + (s ? " screen=" + s->className() + " scene=\"" + s->path() + "\"" : "");
+  std::string out = " fsm=" + std::to_string(controller_.state());
+  if (!s) return out;
+  out += " screen=" + s->className() + " scene=\"" + s->path() + "\"";
+  if (controller_.state() == 1 && s->scene()) {
+    for (const char* id : {"loading1", "b_play"})
+      if (const auto* obj = s->scene()->find(id)) out += " " + obj->id() + "=" + obj->stateId();
+  }
+  return out;
 }
 
 }  // namespace choco::games::rachel

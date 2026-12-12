@@ -71,6 +71,11 @@ void Scene::build(const ObjectDoc& doc, SceneObject* parent, std::vector<std::un
     warnOnce("[rachel] scene object class " + doc.type + " is drawn as " +
              (obj->kind == ObjectKind::Text ? "TTextObject" : "TImageObject"));
   }
+  // Button captions without an explicit text box (e.g. the comic skip button) sit on the parent's pivot.
+  if (obj->kind == ObjectKind::Text && !doc.attrs.has("sz") && !doc.attrs.has("pv")) {
+    obj->boxPivot = {obj->boxSize.x / 2, obj->boxSize.y / 2};
+    obj->textFlags = textFlagsFromTal("cc");
+  }
   applyLook(*obj, doc.attrs);
   SceneObject& ref = *obj;
   into.push_back(std::move(obj));
@@ -134,7 +139,8 @@ void Scene::start(double nowMs) {
 
 void Scene::startObject(SceneObject& obj) {
   const std::string& initial = obj.doc().attrs.get("st");
-  if (!initial.empty() && !obj.state) setState(obj, initial);
+  // Static objects often say st="normal" without defining any states. Template expansion is still pending.
+  if (!initial.empty() && !obj.state && !obj.doc().states.empty()) setState(obj, initial);
   for (std::size_t i = 0; i < obj.children().size(); ++i) startObject(*obj.children()[i]);
 }
 
@@ -229,8 +235,8 @@ void Scene::applyLook(SceneObject& obj, const Attrs& a) {
   if (textChanged) obj.invalidateText();
 }
 
-void Scene::applySet(const SceneObject* owner, const SetDoc& set) {
-  SceneObject* target = findFrom(owner, set.type, set.object);
+void Scene::applySet(SceneObject* owner, const SetDoc& set) {
+  SceneObject* target = set.object.empty() ? owner : findFrom(owner, set.type, set.object);
   if (!target) {
     warnOnce("[rachel] scene " + path_ + ": set on '" + set.object + "' from '" + (owner ? owner->id() : std::string()) +
              "': no such object");
@@ -273,6 +279,10 @@ SceneObject* Scene::hitIn(const std::vector<std::unique_ptr<SceneObject>>& list,
     const SceneObject& o = **it;
     if (!o.visible) continue;
     if (SceneObject* c = hitIn(o.children(), x, y)) return c;
+    // A hit-testable caption with no handlers must leave the click to the button underneath.
+    const ObjectDoc& d = o.doc();
+    if (o.kind == ObjectKind::Text && !d.mouseIn.present && !d.mouseOut.present &&
+        !d.mouseDown.present && !d.mouseUp.present) continue;
     if (hits(o, x, y)) return it->get();
   }
   return nullptr;

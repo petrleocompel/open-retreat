@@ -36,7 +36,7 @@ bool MainMenuScreen::build() {
 
 void MainMenuScreen::activate(double nowMs) {
   SceneScreen::activate(nowMs);
-  if (ctx_.users && ctx_.users->count() > 0) showPlayer();
+  showPlayer();  // Clear the scene's sample name while the first-run dialog is open.
 }
 
 void MainMenuScreen::finishLoading() {

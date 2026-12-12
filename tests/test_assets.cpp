@@ -195,6 +195,17 @@ TEST_CASE("Excel rows reader") {
   CHECK(rows[1] == std::make_pair(std::string("b"), std::string()));
 }
 
+TEST_CASE("Excel rows reader accepts a prefixed worksheet with unprefixed cells") {
+  Xml x;
+  REQUIRE(x.parse(std::string_view(
+      "<Workbook xmlns:ss='urn:schemas-microsoft-com:office:spreadsheet'><ss:Worksheet><Table>"
+      "<Row><Cell><Data>action</Data></Cell><Cell><Data>Start</Data></Cell></Row>"
+      "</Table></ss:Worksheet></Workbook>")));
+  const auto rows = readExcelRows(x);
+  REQUIRE(rows.size() == 1);
+  CHECK(rows.front() == std::make_pair(std::string("action"), std::string("Start")));
+}
+
 TEST_CASE("Content file lists on a synthetic tree") {
   fs::path root = makeTemp("lists");
   put(root / "ports" / "ports.xml", "<root><port><name>Alpha</name></port><port><name>beta</name></port><port><name>gone</name></port></root>");

@@ -137,7 +137,7 @@ void GameController::play(int, int) {
     postEvent(5);
     return;
   }
-  if (users) users->setPref(key, "1");
+  if (users && !users->setPref(key, "1")) ctx_.log.write("[rachel] could not save " + key);
   postEvent(8);
 }
 
@@ -162,6 +162,11 @@ void GameController::endingComic(int, int) {
 void GameController::toMap(int, int) {
   if (!map_) ctx_.log.write("[rachel] the map screen is made late (the menu's texture load never finished)");
   swapTo(sceneScreen(map_, "CanlMapScreen", "scenes/map_screen/map_screen.sxm"));
+  // Until the map has player progress and newspaper content, leave the map visible and level entry disabled.
+  if (Scene* scene = map_->scene()) {
+    if (auto* paper = scene->find("newspaper")) paper->visible = false;
+    if (auto* button = scene->find("play_button")) scene->setState(*button, "disabled");
+  }
 }
 
 // 0x4766f0: the same menu object; `loading1` stays `normal`.

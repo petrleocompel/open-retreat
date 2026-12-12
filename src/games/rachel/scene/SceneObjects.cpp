@@ -116,6 +116,7 @@ void Scene::drawText(gfx::Renderer& r, const SceneObject& obj, gfx::PointF pos, 
 }
 
 void Scene::drawLogo(gfx::Renderer& r, const SceneObject& obj, gfx::PointF pos, float alpha) const {
+  if (obj.logo.normal.empty()) return;
   const std::shared_ptr<gfx::Texture> tex = looseTexture("logo/" + logoImage(obj));
   if (!tex) return;
   const auto w = static_cast<float>(tex->width()), h = static_cast<float>(tex->height());
@@ -131,6 +132,7 @@ bool Scene::hits(const SceneObject& obj, float x, float y) const {
       return x >= left && y >= top && x < left + obj.boxSize.x && y < top + obj.boxSize.y;
     }
     case ObjectKind::ButtonLogo: {
+      if (obj.logo.normal.empty()) return false;
       const std::shared_ptr<gfx::Texture> tex = looseTexture("logo/" + logoImage(obj));
       if (!tex) return false;
       const float w = static_cast<float>(tex->width()), h = static_cast<float>(tex->height());

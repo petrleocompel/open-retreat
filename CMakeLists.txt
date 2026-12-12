@@ -383,6 +383,7 @@ set(CHOCO_CHOC1_ASSETS "" CACHE PATH "Chocolatier 1 asset folder (assets.pfp, se
 # The Great Chocolate Chase: the Windows install's assets/ (assets.pfp + loose settings.xml) and the Mac bundle's loose assets/.
 set(CHOCO_GREATCC_ASSETS "" CACHE PATH "Great Chocolate Chase Windows asset folder (assets.pfp, settings.xml, ...) for the greatcc tests")
 set(CHOCO_GREATCC_MAC_ASSETS "" CACHE PATH "Great Chocolate Chase Macintosh asset folder (loose files, settings.xml) for the greatcc tests")
+set(CHOCO_RACHEL_ASSETS "" CACHE PATH "Rachel's Retreat assets folder containing assets.pfp for the menu test")
 # The vanilla archive (re/ is not in every checkout); lua_compile_all also accepts an assets directory with assets.pfp.
 if(CHOCO_VANILLA_ROOT AND EXISTS "${CHOCO_VANILLA_ROOT}/assets/assets.pfp")
   add_test(NAME lua_compiles_all_pfp
@@ -621,6 +622,13 @@ if(Python3_Interpreter_FOUND)
               --assets ${CHOCO_CHOC1_ASSETS}
               --workdir ${CMAKE_CURRENT_BINARY_DIR}/test_out/choc1_enhance)
     set_tests_properties(choc1_dice PROPERTIES TIMEOUT 600)
+  endif()
+  if(CHOCO_GAME_RACHEL AND EXISTS "${CHOCO_RACHEL_ASSETS}/assets.pfp")
+    add_test(NAME rachel_menu
+      COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_rachel_menu.py
+              --openconche $<TARGET_FILE:openconche>
+              --assets ${CHOCO_RACHEL_ASSETS}
+              --workdir ${CMAKE_CURRENT_BINARY_DIR}/test_out/rachel_menu)
   endif()
   # The Great Chocolate Chase (docs/design/greatcc.md section 6): the Windows install (assets.pfp) and the Mac bundle's loose
   # tree each boot to the main menu; present only where the original is (read only).
