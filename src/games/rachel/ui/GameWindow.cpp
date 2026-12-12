@@ -45,6 +45,7 @@ std::string GameWindow::detail() const {
   std::string out = " fsm=" + std::to_string(controller_.state());
   if (!s) return out;
   out += " screen=" + s->className() + " scene=\"" + s->path() + "\"";
+  out += controller_.levelSummary();
   if (controller_.state() == 1 && s->scene()) {
     for (const char* id : {"loading1", "b_play"})
       if (const auto* obj = s->scene()->find(id)) out += " " + obj->id() + "=" + obj->stateId();

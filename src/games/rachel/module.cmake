@@ -4,6 +4,7 @@ choco_game_module(rachel
   SOURCES
     GameController.cpp
     LevelGoals.cpp
+    SpaLevel.cpp
     RachelModule.cpp
     RachelWorld.cpp
     scene/Animators.cpp
@@ -13,6 +14,7 @@ choco_game_module(rachel
     scene/SceneObjects.cpp
     scene/SceneScript.cpp
     ui/GameWindow.cpp
+    ui/LevelScreen.cpp
     ui/MainMenuScreen.cpp
     ui/MutantButton.cpp
     ui/SceneScreen.cpp

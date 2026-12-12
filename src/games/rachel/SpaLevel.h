@@ -1,0 +1,122 @@
+#pragma once
+
+// Bamboo Island's playable loop (port/ROADMAP-M3-M7.md M4). The numbers come from configs/config.xml and the waiting
+// spots from the location's zone file. This is a vertical slice of the spa, not the original station simulation:
+// a matching station awards intake_manna * client_time karma and one Nirvana client; correct_station is the wait, in
+// seconds, before an unseated client leaves; a busy station refuses a second client; a station whose type the client
+// did not ask for is refused. Trauma, drinks, the nirvana room, workers and the CPP_* scene verbs are not simulated.
+
+#include <functional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "games/rachel/LevelGoals.h"
+#include "gfx/Types.h"
+
+namespace choco::games::rachel {
+
+struct SpaStation {
+  std::string type;
+  int cell = 0;
+  int clientTime = 10;   // globals station client_time, seconds
+  int intakeManna = 0;   // globals station intake_manna
+  float x = 0;
+  float y = 0;
+  bool placed = false;  // a scene platform supplied a click point
+};
+
+struct SpaClient {
+  double arrive = 0;      // arrive_time, seconds from the start of play
+  double patience = 20;   // correct_station, seconds the client will wait
+  std::vector<std::string> accepts;
+};
+
+struct SpaLevelPlan {
+  LevelGoals goals;
+  double daySeconds = 0;
+  std::string zoneFile;
+  std::string scenePath;
+  std::string guiPath;
+  std::vector<SpaStation> stations;  // the location's start_stations, in file order
+  std::vector<SpaClient> clients;
+  std::vector<gfx::PointF> waiting;  // zone <waiting> points, client i uses point i
+  bool found = false;
+};
+
+// locationId / levelId are "location00" / "level00". Waiting points stay empty; the zone file is named only.
+SpaLevelPlan readSpaLevel(std::string_view xml, std::string_view locationId, std::string_view levelId);
+
+// <waiting pos="x,y, x,y, ..."> pairs. Unreadable numbers are skipped.
+std::vector<gfx::PointF> readWaitingPoints(std::string_view zoneXml);
+
+enum class SpaEnd { None, Win, FailClients, FailKarma };
+
+// The clock, the queue and the stations. It does not draw. `log` receives the trace lines, each already prefixed
+// with "[rachel] ".
+class SpaSim {
+ public:
+  SpaSim(SpaLevelPlan plan, std::function<void(const std::string&)> log);
+
+  void placeStation(const std::string& type, float x, float y);
+  // Play has begun: time starts at 0. A second start without retry is ignored.
+  void start();
+  void retry();
+  // The map: no further arrivals, service or score changes.
+  void stop();
+  void tick(double dtSeconds);
+
+  bool playing() const { return playing_; }
+  bool stopped() const { return stopped_; }
+  SpaEnd end() const { return end_; }
+  // The end that has not been shown yet, or None. One dialog per resolution.
+  SpaEnd takeEnd();
+
+  int karma() const { return karma_; }
+  int nirvana() const { return nirvana_; }
+  double time() const { return time_; }
+  int unserved() const;
+  const SpaLevelPlan& plan() const { return plan_; }
+
+  // A click in scene pixels. True when it lands on a waiting client or a placed station (the scene should not also
+  // take it). Selecting a client, then a free matching station, assigns; a busy or wrong station stays as it is.
+  bool press(float x, float y);
+  bool hotspot(float x, float y) const;
+
+ private:
+  enum class Phase { Scheduled, Waiting, Serving, Departed, Left };
+
+  struct ClientRun {
+    Phase phase = Phase::Scheduled;
+    int station = -1;
+    double serveLeft = 0;
+    int award = 0;
+  };
+
+  void note(const std::string& line);
+  void hud();
+  void resolve(SpaEnd end);
+  void arriveAndWait();
+  void serve(double dt);
+  bool nearestClient(float x, float y, int& index) const;
+  bool nearestStation(float x, float y, int& index) const;
+  void tryAssign(int client, int station);
+
+  SpaLevelPlan plan_;
+  std::function<void(const std::string&)> log_;
+  std::vector<ClientRun> runs_;
+  std::vector<int> occupant_;  // client index, or -1
+  int selected_ = -1;
+  int karma_ = 0;
+  int nirvana_ = 0;
+  double time_ = 0;
+  bool playing_ = false;
+  bool stopped_ = false;
+  bool startedOnce_ = false;
+  SpaEnd end_ = SpaEnd::None;
+  bool endFresh_ = false;
+  int hudKarma_ = -1;
+  int hudNirvana_ = -1;
+};
+
+}  // namespace choco::games::rachel

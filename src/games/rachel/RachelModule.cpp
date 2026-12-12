@@ -93,6 +93,18 @@ void initPreLevel(ScriptContext& ctx) {
   if (auto* game = controller(ctx)) game->initPreLevelWindow();
 }
 
+void retryLevel(ScriptContext& ctx) {
+  if (auto* game = controller(ctx)) game->onRetry();
+}
+
+void winLevel(ScriptContext& ctx) {
+  if (auto* game = controller(ctx)) game->onWin();
+}
+
+void exitLevel(ScriptContext& ctx) {
+  if (auto* game = controller(ctx)) game->onExitLevel();
+}
+
 void ignore(ScriptContext&) {}
 
 bool sameText(ScriptContext&, const std::string& a, const std::string& b) { return a == b; }
@@ -195,6 +207,11 @@ class RachelModule : public script::GameModule {
     script::bind<buyRetreat>(L, ctx, "OnBuyRetreatButtunClick");
     script::bind<startLevel>(L, ctx, "OnStartLevel");
     script::bind<initPreLevel>(L, ctx, "InitPreLevelWindow");
+    script::bind<retryLevel>(L, ctx, "OnRetry");
+    script::bind<winLevel>(L, ctx, "Win");
+    script::bind<exitLevel>(L, ctx, "OnExit");
+    script::bind<exitLevel>(L, ctx, "OnToMap");
+    script::bind<exitLevel>(L, ctx, "ReturnToMap");
     script::bind<sameText>(L, ctx, "isEqual");
     for (const char* name : {"OnLevelMouseIn", "OnLevelMouseOut", "OnInfoMouseIn", "OnInfoMouseOut", "OnInfoPlayButtonDown",
                              "ShowLevelInfo", "LocationExpanded", "LocationCollapsed", "EndLevelAnimStageCompleted",

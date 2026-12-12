@@ -1,0 +1,50 @@
+#pragma once
+
+// CanlLevelScreen once Start has closed the pre-level dialog (M4). It loads the location scene, the location GUI and
+// the zone waiting points, then runs SpaSim. The simulation clock starts here, not while the pre-level dialog is up.
+
+#include <memory>
+#include <string>
+
+#include "games/rachel/SpaLevel.h"
+#include "games/rachel/ui/SceneScreen.h"
+
+namespace choco::games::rachel {
+
+class LevelScreen : public SceneScreen {
+ public:
+  explicit LevelScreen(script::ScriptContext& ctx);
+  ~LevelScreen() override;
+
+  // Reads the level out of config.xml, loads its scene and GUI, places the start stations and starts the clock.
+  // False leaves the screen empty; the handoff log has already been written.
+  bool open(const std::string& configXml, const std::string& location, const std::string& level, double nowMs);
+  void retry();
+  void stop();
+  std::string summary() const;
+
+  void update(double nowMs) override;
+  void draw(gfx::Renderer& r, gfx::PointF origin, float alpha) const override;
+  bool mouseMove(float x, float y) override;
+  bool mouseDown(float x, float y) override;
+  bool mouseUp(float x, float y) override;
+
+ private:
+  void showStations();
+  void refreshHud();
+  void openDialog(SpaEnd end);
+  void fillDialog();
+  void setNumber(const char* name, int value) const;
+  void setLiteral(const char* name, const std::string& text) const;
+
+  std::unique_ptr<SpaSim> sim_;
+  SpaLevelPlan plan_;
+  std::unique_ptr<Scene> gui_;
+  int guiId_ = 0;
+  double last_ = -1;
+  bool wantDialog_ = false;
+  bool dialogFilled_ = false;
+  std::string dialogScript_;
+};
+
+}  // namespace choco::games::rachel

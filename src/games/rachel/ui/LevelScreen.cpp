@@ -1,0 +1,239 @@
+#include "games/rachel/ui/LevelScreen.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <optional>
+
+#include "games/rachel/RachelWorld.h"
+#include "script/ScriptContext.h"
+#include "script/ScriptHost.h"
+#include "ui/Window.h"
+
+namespace choco::games::rachel {
+
+namespace {
+
+void reveal(SceneObject& obj) {
+  for (SceneObject* p = &obj; p; p = p->parent()) p->visible = true;
+}
+
+void paint(Scene& scene, const char* id, const std::string& text) {
+  SceneObject* obj = scene.find(id);
+  if (!obj) return;
+  reveal(*obj);
+  scene.setText(*obj, text);
+}
+
+void moveTo(SceneObject& obj, gfx::PointF world) {
+  const gfx::PointF parent = obj.parent() ? obj.parent()->scenePos() : gfx::PointF{0, 0};
+  obj.pos = {world.x - parent.x, world.y - parent.y};
+}
+
+void showQuiet(Scene& scene, SceneObject& obj) {
+  const StateDoc* visible = obj.doc().state("visible");
+  if (visible && visible->inScript.empty() && visible->inWindowScript.empty()) scene.setState(obj, "visible");
+  else obj.visible = true;
+}
+
+}  // namespace
+
+LevelScreen::LevelScreen(script::ScriptContext& ctx) : SceneScreen(ctx, "CanlLevelScreen") {}
+
+LevelScreen::~LevelScreen() {
+  if (guiId_)
+    if (RachelWorld* w = worldOf(ctx_)) w->unregisterScene(guiId_);
+}
+
+bool LevelScreen::open(const std::string& configXml, const std::string& location, const std::string& level, double nowMs) {
+  plan_ = readSpaLevel(configXml, location, level);
+  if (!plan_.found) {
+    log("[rachel] level " + location + " " + level + " is not in configs/config.xml");
+    return false;
+  }
+  if (std::optional<std::string> zone = ctx_.fs.readText(plan_.zoneFile)) plan_.waiting = readWaitingPoints(*zone);
+  else log("[rachel] level zones missing: " + plan_.zoneFile);
+
+  if (!ctx_.fs.exists(plan_.scenePath)) {
+    log("[rachel] level scene missing: " + plan_.scenePath);
+    return false;
+  }
+  if (!load(plan_.scenePath)) return false;
+  if (scene()) scene()->start(nowMs);
+
+  if (ctx_.fs.exists(plan_.guiPath)) {
+    gui_ = std::make_unique<Scene>(*this, ctx_.wm.textures(), ctx_.wm.textSystem());
+    std::string error;
+    if (!gui_->load(ctx_.fs, plan_.guiPath, error)) {
+      log("[rachel] level gui failed: " + plan_.guiPath);
+      gui_.reset();
+    } else {
+      if (RachelWorld* w = worldOf(ctx_)) guiId_ = w->registerScene(*gui_);
+      gui_->setId(guiId_);
+      gui_->start(nowMs);
+    }
+  } else {
+    log("[rachel] level gui missing: " + plan_.guiPath);
+  }
+
+  sim_ = std::make_unique<SpaSim>(plan_, [this](const std::string& line) { log(line); });
+  showStations();
+
+  std::string stations;
+  for (const SpaStation& s : plan_.stations) {
+    if (!stations.empty()) stations += ",";
+    stations += s.type + "@" + std::to_string(s.cell);
+  }
+  char day[32];
+  std::snprintf(day, sizeof day, "%.0f", plan_.daySeconds);
+  log("[rachel] play " + location + " " + level + " day=" + day + " clients=" + std::to_string(plan_.clients.size()) +
+      " stations=" + stations + " scene=" + plan_.scenePath + " gui=" + plan_.guiPath + " zones=" + plan_.zoneFile);
+  sim_->start();
+  refreshHud();
+  if (gui_) {
+    const int levelNumber = (level.size() > 6 ? std::atoi(level.c_str() + 6) : 0) + 1;
+    const std::string title = (plan_.goals.place.empty() ? location : plan_.goals.place) + " " + std::to_string(levelNumber);
+    paint(*gui_, "level_value", title);
+  }
+  return true;
+}
+
+void LevelScreen::showStations() {
+  Scene* level = scene();
+  if (!level || !sim_) return;
+  for (const SpaStation& s : plan_.stations) {
+    SceneObject* platform = level->find("platform" + std::to_string(s.cell));
+    SceneObject* station = level->find(s.type);
+    if (!platform || !station) {
+      log("[rachel] station " + s.type + " has no platform" + std::to_string(s.cell));
+      continue;
+    }
+    const gfx::PointF at = platform->scenePos();
+    moveTo(*station, at);
+    showQuiet(*level, *station);
+    if (const StateDoc* normal = station->doc().state("normal"))
+      if (normal->attrs.has("f")) station->frame = normal->attrs.get("f");
+    if (SceneObject* parts = level->find(s.type + "objects")) showQuiet(*level, *parts);
+    sim_->placeStation(s.type, at.x, at.y);
+  }
+}
+
+void LevelScreen::refreshHud() {
+  if (!sim_ || !gui_) return;
+  const std::string karma = std::to_string(sim_->karma());
+  paint(*gui_, "manna_value", karma);
+  paint(*gui_, "karma_goaltext", karma + "/" + std::to_string(plan_.goals.karma));
+  paint(*gui_, "client_goaltext", std::to_string(sim_->nirvana()) + "/" + std::to_string(plan_.goals.clients));
+}
+
+void LevelScreen::retry() {
+  if (!sim_) return;
+  wantDialog_ = false;
+  dialogFilled_ = false;
+  sim_->retry();
+  refreshHud();
+}
+
+void LevelScreen::stop() {
+  wantDialog_ = false;
+  if (sim_) sim_->stop();
+}
+
+std::string LevelScreen::summary() const {
+  if (!sim_) return {};
+  char buf[80];
+  std::snprintf(buf, sizeof buf, " karma=%d/%d nirvana=%d/%d", sim_->karma(), plan_.goals.karma, sim_->nirvana(),
+                plan_.goals.clients);
+  return buf;
+}
+
+void LevelScreen::update(double nowMs) {
+  SceneScreen::update(nowMs);
+  if (gui_) gui_->update(nowMs);
+  // nowMs is the engine clock in milliseconds. SpaSim counts seconds, matching arrive_time and day_time.
+  const double dtMs = last_ < 0 ? 0 : std::max(0.0, nowMs - last_);
+  last_ = nowMs;
+  if (sim_ && sim_->playing()) {
+    sim_->tick(dtMs / 1000.0);
+    refreshHud();
+  }
+  if (sim_)
+    if (const SpaEnd end = sim_->takeEnd(); end != SpaEnd::None) openDialog(end);
+  if (wantDialog_) fillDialog();
+}
+
+void LevelScreen::draw(gfx::Renderer& r, gfx::PointF origin, float alpha) const {
+  SceneScreen::draw(r, origin, alpha);
+  if (gui_) gui_->draw(r, origin, alpha);
+}
+
+bool LevelScreen::mouseMove(float x, float y) {
+  if (sim_ && sim_->hotspot(x, y)) {
+    mouseLeave();
+    return true;
+  }
+  return SceneScreen::mouseMove(x, y);
+}
+
+bool LevelScreen::mouseDown(float x, float y) {
+  if (sim_ && sim_->press(x, y)) return true;
+  return SceneScreen::mouseDown(x, y);
+}
+
+bool LevelScreen::mouseUp(float x, float y) {
+  if (sim_ && sim_->hotspot(x, y)) return true;
+  return SceneScreen::mouseUp(x, y);
+}
+
+void LevelScreen::openDialog(SpaEnd end) {
+  dialogScript_ = end == SpaEnd::Win            ? "scripts/result_level_dialog.lua"
+                  : end == SpaEnd::FailKarma    ? "scripts/fail_level_dialog_karma.lua"
+                                                : "scripts/fail_level_dialog.lua";
+  wantDialog_ = true;
+  dialogFilled_ = false;
+  log("[rachel] result " + dialogScript_);
+  if (!ctx_.host) return;
+  ctx_.host->runString("table.insert(gCommandQueue, function() DoModal('" + dialogScript_ + "') end)");
+}
+
+void LevelScreen::setNumber(const char* name, int value) const {
+  if (ui::Window* w = ctx_.wm.findInTopModal(name))
+    if (w->hasLabel()) w->setLabel(std::to_string(value));
+}
+
+void LevelScreen::setLiteral(const char* name, const std::string& text) const {
+  if (ui::Window* w = ctx_.wm.findInTopModal(name))
+    if (w->hasLabel()) w->setLabel(text);
+}
+
+void LevelScreen::fillDialog() {
+  if (dialogFilled_ || !sim_) return;
+  const ui::ModalWindow* modal = ctx_.wm.topModal();
+  if (!modal || modal->scriptPath() != dialogScript_) return;
+  setNumber("manna_gained_text", sim_->karma());
+  setNumber("client_to_nirvana_text", sim_->nirvana());
+  setNumber("time_text", static_cast<int>(std::lround(sim_->time())));
+  setNumber("lost_clients_text", sim_->unserved());
+  setNumber("need_clients_text", plan_.goals.clients);
+  setNumber("earned_karma_text", sim_->karma());
+  setNumber("need_karma_text", plan_.goals.karma);
+  // These labels are string keys the result script does not resolve. A missing key draws as "#####", which the
+  // menu check treats as a failure, so the slice writes the stand-in text itself. Guru awards are not scored.
+  setLiteral("client_to_nirvana", "Clients to Nirvana");
+  setLiteral("nirvana_bonus_text", "0");
+  setLiteral("guru_clients", "Guru clients");
+  setLiteral("guru_manna", "Guru karma");
+  setLiteral("guru_award_name", "");
+  setLiteral("guru_award_count", "");
+  const bool guru = sim_->nirvana() >= plan_.goals.guruClients && sim_->karma() >= plan_.goals.guruKarma;
+  if (!guru)
+    for (const char* name : {"check_1", "check_2", "crown_image"})
+      if (ui::Window* w = ctx_.wm.findInTopModal(name)) w->setShown(false);
+  dialogFilled_ = true;
+  char buf[64];
+  std::snprintf(buf, sizeof buf, "[rachel] result filled karma=%d nirvana=%d", sim_->karma(), sim_->nirvana());
+  log(buf);
+}
+
+}  // namespace choco::games::rachel

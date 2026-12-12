@@ -6,6 +6,7 @@
 #include <optional>
 #include <vector>
 
+#include "games/rachel/ui/LevelScreen.h"
 #include "games/rachel/ui/MainMenuScreen.h"
 #include "games/rachel/ui/SceneScreen.h"
 #include "script/AudioBridge.h"
@@ -179,6 +180,10 @@ void GameController::endingComic(int, int) {
 // 0x476690 (and 0x4767a0, back from a level): the original also reloads the user's saved game (M5) before refreshing
 // which locations are open.
 void GameController::toMap(int, int) {
+  if (spa_) {
+    spa_->stop();
+    spa_ = nullptr;
+  }
   if (!map_) ctx_.log.write("[rachel] the map screen is made late (the menu's texture load never finished)");
   swapTo(sceneScreen(map_, "CanlMapScreen", "scenes/map_screen/map_screen.sxm"));
   refreshMap();
@@ -324,13 +329,44 @@ void GameController::initPreLevelWindow() {
   ctx_.log.write("[rachel] prelevel " + title + " | " + clients + " | " + karma);
 }
 
-// OnStartLevel (0x477e20) with no argument. The original posts event 4 (back to the map). M3 stops at the handoff:
-// the selected level stays for M4, and a second press does not hand off again.
+// OnStartLevel (0x477e20). The dialog has already closed itself. One handoff, then the level scene and the clock.
+// A second press does not start again. Returning to the map is Win / OnExit (event 4), not this callback.
 void GameController::onStartLevel() {
   if (handedOff_) return;
   handedOff_ = true;
   ctx_.log.write("[rachel] handoff " + location_ + " " + level_);
+  beginSpa();
 }
+
+void GameController::beginSpa() {
+  if (!configRead_) goalsOf(numberAfter(location_, 9), numberAfter(level_, 6));
+  auto screen = std::make_unique<LevelScreen>(ctx_);
+  if (!screen->open(configXml_, location_, level_, now_)) {
+    ctx_.log.write("[rachel] level did not start");
+    return;
+  }
+  if (levelScreen_) retired_.push_back(std::move(levelScreen_));
+  spa_ = screen.get();
+  levelScreen_ = std::move(screen);
+  swapTo(spa_);
+}
+
+void GameController::onRetry() {
+  if (spa_) spa_->retry();
+  else ctx_.log.write("[rachel] OnRetry ignored");
+}
+
+void GameController::onWin() {
+  if (state_ == 7) postEvent(4);
+  else ctx_.log.write("[rachel] Win ignored");
+}
+
+void GameController::onExitLevel() {
+  if (state_ == 7) postEvent(4);
+  else ctx_.log.write("[rachel] OnExit ignored");
+}
+
+std::string GameController::levelSummary() const { return spa_ ? spa_->summary() : std::string(); }
 
 void GameController::notYet(int, int) {
   char buf[96];

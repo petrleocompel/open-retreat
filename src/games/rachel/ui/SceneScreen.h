@@ -34,10 +34,10 @@ class SceneScreen : public SceneHost {
   // vtbl[0x38]: stops being the active screen.
   virtual void deactivate();
   virtual void update(double nowMs);
-  void draw(gfx::Renderer& r, gfx::PointF origin, float alpha) const;
-  bool mouseMove(float x, float y);
-  bool mouseDown(float x, float y);
-  bool mouseUp(float x, float y);
+  virtual void draw(gfx::Renderer& r, gfx::PointF origin, float alpha) const;
+  virtual bool mouseMove(float x, float y);
+  virtual bool mouseDown(float x, float y);
+  virtual bool mouseUp(float x, float y);
   void mouseLeave();
 
   // SceneHost

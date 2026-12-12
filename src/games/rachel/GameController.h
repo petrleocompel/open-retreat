@@ -17,6 +17,7 @@ struct ScriptContext;
 
 namespace choco::games::rachel {
 
+class LevelScreen;
 class MainMenuScreen;
 class SceneScreen;
 
@@ -52,8 +53,13 @@ class GameController {
   void onContinue();
   // OnBuyRetreatButtunClick: buying a retreat, not starting a level.
   void onBuyRetreat();
-  // OnStartLevel: the pre-level dialog's start button. Hands the selection to M4 once.
+  // OnStartLevel: the pre-level dialog's start button. Hands the selection off once and starts the spa.
   void onStartLevel();
+  // The result dialogs: retry resets the spa; Win and OnExit return to the map, which stops the clock.
+  void onRetry();
+  void onWin();
+  void onExitLevel();
+  std::string levelSummary() const;
   // InitPreLevelWindow: fills the open pre-level dialog from the selected level.
   void initPreLevelWindow();
 
@@ -85,6 +91,7 @@ class GameController {
   void notYet(int from, int to);        // the level-result rows (M4)
   void refreshMap();
   void openPreLevel();
+  void beginSpa();
   bool levelOpen(int location, int level) const;
   // configs/config.xml, read once. Goals of location0N / level0M.
   LevelGoals goalsOf(int location, int level);
@@ -100,6 +107,7 @@ class GameController {
   bool configRead_ = false;
   std::unique_ptr<MainMenuScreen> menu_;
   std::unique_ptr<SceneScreen> map_, loading_, comics_, trophies_, final_, levelScreen_;
+  LevelScreen* spa_ = nullptr;  // the level screen while it is the one in levelScreen_, else null
   std::vector<std::unique_ptr<SceneScreen>> retired_;
   SceneScreen* active_ = nullptr;
 };
