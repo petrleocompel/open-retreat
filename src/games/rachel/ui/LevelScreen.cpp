@@ -135,10 +135,12 @@ bool LevelScreen::open(const std::string& configXml, const std::string& location
     const std::string title = (plan_.goals.place.empty() ? location : plan_.goals.place) + " " + std::to_string(levelNumber);
     paint(*gui_, "level_value", title);
   }
-  // One location bed on the music channel. Retry leaves it running; the map stops it.
+  // One location bed on the music channel. The mode for the current nirvana percent is posted next and
+  // replaces it (they share the channel). Retry leaves both alone; the map stops the channel.
   const char* bed = environmentEvent(location);
   log(std::string("[rachel] music ") + bed);
   playSound(bed);
+  if (sim_) sim_->syncMusic();
   return true;
 }
 

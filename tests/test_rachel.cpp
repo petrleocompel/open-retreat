@@ -541,6 +541,22 @@ TEST_CASE("rachel CAD bank: symbol lookup and decode of one UI cue, one service 
   CHECK(table->lookup("asian_environment")->files.at(0) == "mystic.ogg");
   CHECK(table->lookup("roman_environment")->files.at(0) == "RomanBath.ogg");
   CHECK(table->lookup("tokyo_mode_3") == nullptr);
+  const audio::EventDef* mode1 = table->lookup("nirvana_mode_1");
+  const audio::EventDef* mode2 = table->lookup("nirvana_mode_2");
+  const audio::EventDef* mode7 = table->lookup("nirvana_mode_7");
+  REQUIRE(mode1);
+  REQUIRE(mode2);
+  REQUIRE(mode7);
+  CHECK(mode1->kind == audio::Kind::Music);
+  CHECK(mode1->music.present);
+  CHECK(mode1->files.size() == 1);
+  CHECK(mode1->files.at(0) == "nirvana1.ogg");
+  CHECK(mode1->music.layers == mode1->files);
+  CHECK(mode2->files.at(0) == "nirvana2.ogg");
+  CHECK(mode7->files.at(0) == "nirvana7.ogg");
+  CHECK(mode2->files.at(0) != mode1->files.at(0));
+  CHECK(table->lookup("tropical_mode_2")->files.at(0) == "tropical2.ogg");
+  CHECK(table->lookup("indian_mode_3")->files.at(0) == "indian3.ogg");
 
   for (const assets::Bytes* bytes : {&*click, &*service}) {
     audio::DecodeError err = audio::DecodeError::None;
@@ -637,4 +653,162 @@ TEST_CASE("rachel spa: later levels place the stations their wishes name") {
   }
   CHECK(mismatched);
   CHECK(assigned);
+}
+
+TEST_CASE("rachel cadi project: a mode window layers every stem it covers and the next window switches") {
+  const std::filesystem::path dir = std::filesystem::path(CHOCO_TEST_OUT) / "rachel_cadi_modes";
+  std::filesystem::remove_all(dir);
+  std::filesystem::create_directories(dir / "cadi" / "audio");
+  for (const char* name : {"stem_a.ogg", "stem_b.ogg", "stem_c.ogg"})
+    std::ofstream(dir / "cadi" / "audio" / name) << "x";
+  std::ofstream(dir / "cadi" / "project.xml") << R"xml(<?xml version="1.0" ?>
+<Project>
+  <PropertySet>
+    <Name>nirvana_mode_1</Name>
+    <PlayerType>ArrangementClip</PlayerType>
+    <ResourceName>Arr</ResourceName>
+    <TimeLineStartPosition>0</TimeLineStartPosition>
+    <TimeLineEndPosition>1000</TimeLineEndPosition>
+    <TimeLineLoopEnabled>true</TimeLineLoopEnabled>
+    <MasterModeFadeTime>900</MasterModeFadeTime>
+    <SourceModeFadeTime>800</SourceModeFadeTime>
+  </PropertySet>
+  <PropertySet>
+    <Name>nirvana_mode_2</Name>
+    <PlayerType>ArrangementClip</PlayerType>
+    <ResourceName>Arr</ResourceName>
+    <TimeLineStartPosition>1000</TimeLineStartPosition>
+    <TimeLineEndPosition>2000</TimeLineEndPosition>
+    <TimeLineLoopEnabled>true</TimeLineLoopEnabled>
+  </PropertySet>
+  <PropertySet>
+    <Name>Arr</Name>
+    <PlayerType>Arrangement</PlayerType>
+    <SoundList><StringList><String>TrackA</String><String>TrackB</String><String>TrackC</String></StringList></SoundList>
+  </PropertySet>
+  <PropertySet>
+    <Name>TrackA</Name>
+    <PlayerType>MixerChannel</PlayerType>
+    <ChildName>stem_a.wav clip</ChildName>
+  </PropertySet>
+  <PropertySet>
+    <Name>stem_a.wav clip</Name>
+    <PlayerType>LoopBox</PlayerType>
+    <TimeLineStartPosition>0</TimeLineStartPosition>
+    <TimeLineEndPosition>1000</TimeLineEndPosition>
+    <ResourceLoopEnabled>true</ResourceLoopEnabled>
+    <ResourceName>music\stem_a.ogg</ResourceName>
+  </PropertySet>
+  <PropertySet>
+    <Name>TrackB</Name>
+    <PlayerType>MixerChannel</PlayerType>
+    <ChildName>stem_b.wav clip</ChildName>
+  </PropertySet>
+  <PropertySet>
+    <Name>stem_b.wav clip</Name>
+    <PlayerType>LoopBox</PlayerType>
+    <TimeLineStartPosition>0</TimeLineStartPosition>
+    <TimeLineEndPosition>1000</TimeLineEndPosition>
+    <ResourceLoopEnabled>true</ResourceLoopEnabled>
+    <ResourceName>music\stem_b.ogg</ResourceName>
+  </PropertySet>
+  <PropertySet>
+    <Name>TrackC</Name>
+    <PlayerType>MixerChannel</PlayerType>
+    <ChildName>stem_c.wav clip</ChildName>
+  </PropertySet>
+  <PropertySet>
+    <Name>stem_c.wav clip</Name>
+    <PlayerType>LoopBox</PlayerType>
+    <TimeLineStartPosition>1000</TimeLineStartPosition>
+    <TimeLineEndPosition>2000</TimeLineEndPosition>
+    <ResourceLoopEnabled>true</ResourceLoopEnabled>
+    <ResourceName>music\stem_c.ogg</ResourceName>
+  </PropertySet>
+</Project>
+)xml";
+
+  assets::AssetFS fs(dir.string(), "");
+  REQUIRE(fs.ok());
+  const auto table = games::rachel::cadiAudioEvents(fs);
+  REQUIRE(table);
+  const audio::EventDef* first = table->lookup("nirvana_mode_1");
+  const audio::EventDef* second = table->lookup("nirvana_mode_2");
+  REQUIRE(first);
+  REQUIRE(second);
+  CHECK(first->kind == audio::Kind::Music);
+  CHECK(first->music.present);
+  CHECK(first->music.loop);
+  REQUIRE(first->files.size() == 2);
+  CHECK(first->files.at(0) == "stem_a.ogg");
+  CHECK(first->files.at(1) == "stem_b.ogg");
+  CHECK(first->music.layers == first->files);
+  CHECK(first->fadeMs == 900);
+  CHECK(first->srcFadeMs == 800);
+  REQUIRE(second->files.size() == 1);
+  CHECK(second->files.at(0) == "stem_c.ogg");
+  CHECK(second->files.at(0) != first->files.at(0));
+  std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("rachel spa: nirvana count crosses music_range and posts the next mode") {
+  const char* xml =
+      "<configs><globals>"
+      "<music music_range_1=\"10\" music_range_2=\"40\"/>"
+      "<stations><station id=\"R4\" client_time=\"10\" intake_manna=\"12\"/></stations>"
+      "</globals><locations>"
+      "<location id=\"location00\" type=\"Bamboo Island\">"
+      "<levels><level id=\"level00\"><day_time value=\"55\"/>"
+      "<goals><client_nirvana value=\"3\"/><karma value=\"350\"/></goals>"
+      "</level></levels></location>"
+      "<location id=\"location01\" type=\"Tokyo Rain\">"
+      "<levels><level id=\"level00\"><day_time value=\"55\"/>"
+      "<goals><client_nirvana value=\"3\"/><karma value=\"1\"/></goals>"
+      "</level></levels></location>"
+      "</locations></configs>";
+  const games::rachel::SpaLevelPlan bamboo = games::rachel::readSpaLevel(xml, "location00", "level00");
+  CHECK(bamboo.musicFamily == "nirvana");
+  CHECK(bamboo.musicRange1 == 10);
+  CHECK(bamboo.musicRange2 == 40);
+  CHECK(games::rachel::readSpaLevel(xml, "location01", "level00").musicFamily == "tokyo");
+
+  games::rachel::SpaLevelPlan plan;
+  plan.goals.clients = 3;
+  plan.goals.karma = 100000;
+  plan.daySeconds = 100;
+  plan.musicFamily = "nirvana";
+  plan.musicRange1 = 25;
+  plan.musicRange2 = 50;
+  plan.clients.push_back({0, 20, {"R4"}, {}});
+  plan.clients.push_back({0, 20, {"R4"}, {}});
+  plan.stations.push_back({"R4", 5, 1, 10});
+  plan.waiting = {{10, 10}, {40, 10}};
+
+  std::vector<std::string> lines, cues;
+  games::rachel::SpaSim sim(
+      plan, [&](const std::string& line) { lines.push_back(line); },
+      [&](const std::string& name) { cues.push_back(name); });
+  sim.placeStation("R4", 100, 100);
+  sim.start();
+  sim.syncMusic();
+  sim.tick(0.05);
+  CHECK(sim.press(10, 10));
+  CHECK(sim.press(100, 100));
+  sim.tick(1);
+  CHECK(sim.nirvana() == 1);
+  sim.press(40, 10);
+  sim.press(100, 100);
+  sim.tick(1);
+  CHECK(sim.nirvana() == 2);
+  CHECK(sim.end() == games::rachel::SpaEnd::None);
+  REQUIRE(cues.size() >= 3);
+  CHECK(cues[0] == "nirvana_mode_1");
+  CHECK(std::find(cues.begin(), cues.end(), "nirvana_mode_2") != cues.end());
+  CHECK(std::find(cues.begin(), cues.end(), "nirvana_mode_3") != cues.end());
+  int ranges = 0;
+  for (const std::string& line : lines) ranges += line.find("[rachel] music_range ") == 0;
+  CHECK(ranges == 3);
+  const std::size_t posted = cues.size();
+  sim.syncMusic();
+  CHECK(cues.size() == posted);
 }

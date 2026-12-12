@@ -54,6 +54,12 @@ struct SpaLevelPlan {
   bool hasDoor = false;
   bool hasExit = false;
   bool found = false;
+  // <music music_range_1 music_range_2> in globals. Percent of the client goal: below range 1 is mode 1,
+  // from range 1 until range 2 is mode 2, and range 2 and above is mode 3. Retail config is 25 and 50.
+  int musicRange1 = 25;
+  int musicRange2 = 50;
+  // Cue family for those three modes (`nirvana` → nirvana_mode_1). Empty skips the range cues.
+  std::string musicFamily;
 };
 
 // Door, exit and waiting points from a zone file. A missing tag leaves that point unset.
@@ -108,13 +114,18 @@ std::optional<SpaSnapshot> readSpaSnapshot(std::string_view text);
 // with "[rachel] ".
 class SpaSim {
  public:
-  // `cue` receives a SoundEvent name when a client is seated (`client_place`) or finishes (`client_finish`).
+  // `cue` receives a SoundEvent name when a client is seated (`client_place`) or finishes (`client_finish`),
+  // and a `*_mode_N` name when the nirvana count enters a higher music_range band.
   SpaSim(SpaLevelPlan plan, std::function<void(const std::string&)> log,
          std::function<void(const std::string&)> cue = {});
 
   void placeStation(const std::string& type, float x, float y);
   // Play has begun: time starts at 0. A second start without retry is ignored.
   void start();
+  // Posts the mode for the nirvana count now, if that band is higher than the one already posted.
+  // The level calls this after the environment bed, which shares the music channel. Retry does not
+  // call it: the mode already reached keeps playing.
+  void syncMusic();
   void retry();
   // The map: no further arrivals, service or score changes.
   void stop();
@@ -214,6 +225,7 @@ class SpaSim {
   bool endFresh_ = false;
   int hudKarma_ = -1;
   int hudNirvana_ = -1;
+  int musicBand_ = -1;  // last posted music_range band, or -1 before the first
 };
 
 }  // namespace choco::games::rachel

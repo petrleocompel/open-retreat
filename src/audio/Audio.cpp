@@ -299,8 +299,9 @@ void Audio::startMusic(const Resolved& r, const std::string& name) {
   // Crossfade (AU s.10.6, a decision): the outgoing music fades out over the incoming clip's source fade and the incoming
   // fades in over its master fade, overlapping. A fade the clip does not state is 1000 ms; a stated 0 is a cut. The
   // arrangement's own fade pair is not used.
-  const int inMs = r.masterFadeMs >= 0 ? r.masterFadeMs : 1000;
-  const int outMs = r.sourceFadeMs >= 0 ? r.sourceFadeMs : 1000;
+  // An alias states the clip fades. A table built without aliases (Rachel's mode cues) stores them on the event.
+  const int inMs = r.masterFadeMs >= 0 ? r.masterFadeMs : (def.fadeMs >= 0 ? def.fadeMs : 1000);
+  const int outMs = r.sourceFadeMs >= 0 ? r.sourceFadeMs : (def.srcFadeMs >= 0 ? def.srcFadeMs : 1000);
   MusicTrack* raw = track.get();
   if (!mixer_.startTrack(raw, static_cast<float>(inMs), static_cast<float>(outMs))) {
     log("[audio] " + name + " -> music " + def.name + " not started");

@@ -64,6 +64,16 @@ const pugi::xml_node childNamed(const pugi::xml_node& parent, const char* name) 
 
 int attrInt(const pugi::xml_node& n, const char* attr, int def) { return n.attribute(attr).as_int(def); }
 
+// Bamboo uses the Nirvana arrangement: modes 1–3 each have a stem, and tropical_mode_3 is not in this CAD.
+// The other retreats use the EXE's three-mode table (tokyo, new_age, indian, roman).
+std::string musicFamilyFor(std::string_view locationId) {
+  if (locationId == "location01") return "tokyo";
+  if (locationId == "location02") return "new_age";
+  if (locationId == "location03") return "indian";
+  if (locationId == "location04") return "roman";
+  return "nirvana";
+}
+
 bool isFamily(const std::string& token) { return token == "Energy" || token == "Relax" || token == "Beauty"; }
 
 void addWish(std::vector<std::string>& into, const std::string& token) {
@@ -163,6 +173,7 @@ void placeCampaignStations(SpaLevelPlan& out, const std::map<std::string, std::p
 
 SpaLevelPlan readSpaLevel(std::string_view xml, std::string_view locationId, std::string_view levelId) {
   SpaLevelPlan out;
+  out.musicFamily = musicFamilyFor(locationId);
   out.goals = readLevelGoals(xml, locationId, levelId);
   out.scenePath = "scenes/locations/" + std::string(locationId) + "/" + std::string(locationId) + ".sxm";
   out.guiPath = "scenes/locations/" + std::string(locationId) + "/" + std::string(locationId) + "gui.sxm";
@@ -171,6 +182,11 @@ SpaLevelPlan readSpaLevel(std::string_view xml, std::string_view locationId, std
 
   std::map<std::string, std::pair<int, int>> timing;  // type -> client_time, intake_manna
   const auto readGlobals = [&](const pugi::xml_node& globals) {
+    const pugi::xml_node music = childNamed(globals, "music");
+    if (music) {
+      if (!music.attribute("music_range_1").empty()) out.musicRange1 = music.attribute("music_range_1").as_int(out.musicRange1);
+      if (!music.attribute("music_range_2").empty()) out.musicRange2 = music.attribute("music_range_2").as_int(out.musicRange2);
+    }
     for (pugi::xml_node station = childNamed(globals, "stations").child("station"); station;
          station = station.next_sibling("station")) {
       const std::string id = station.attribute("id").value();
@@ -263,6 +279,22 @@ void SpaSim::cue(const std::string& name) {
   if (cue_) cue_(name);
 }
 
+void SpaSim::syncMusic() {
+  if (plan_.musicFamily.empty() || plan_.goals.clients <= 0 || !playing_ || stopped_ || end_ != SpaEnd::None) return;
+  // The EXE truncates (nirvana / client goal) * 100. Below music_range_1 is mode 1, then mode 2, then mode 3.
+  const int percent = static_cast<int>(static_cast<double>(nirvana_) * 100.0 / static_cast<double>(plan_.goals.clients));
+  int band = 0;
+  if (percent >= plan_.musicRange2) band = 2;
+  else if (percent >= plan_.musicRange1) band = 1;
+  if (band <= musicBand_) return;
+  musicBand_ = band;
+  const std::string event = plan_.musicFamily + "_mode_" + std::to_string(band + 1);
+  char buf[160];
+  std::snprintf(buf, sizeof buf, "[rachel] music_range percent=%d band=%d %s", percent, band, event.c_str());
+  note(buf);
+  cue(event);
+}
+
 void SpaSim::placeStation(const std::string& type, float x, float y) {
   for (SpaStation& s : plan_.stations) {
     if (s.type != type || s.placed) continue;
@@ -324,6 +356,7 @@ void SpaSim::retry() {
   stopped_ = false;
   startedOnce_ = false;
   playing_ = false;
+  // The mode already reached stays. A later band can still advance; the environment bed is not started again.
   note("[rachel] retry");
   start();
 }
@@ -478,6 +511,7 @@ void SpaSim::serve(double dt) {
                   r.award, karma_, nirvana_, plan_.goals.clients);
     note(buf);
     cue("client_finish");
+    syncMusic();
     departWalk(i);
     hud();
     if (nirvana_ >= plan_.goals.clients && karma_ >= plan_.goals.karma) resolve(SpaEnd::Win);

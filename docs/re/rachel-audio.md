@@ -8,8 +8,14 @@ served as `cadi/project.xml`. `CadiApi.dll` is not loaded.
 ## What a cue plays
 
 `cadiAudioEvents` walks the project from each SFX mixer channel (`New Mixer 2`), each environment channel
-(`New Mixer 3`) and each arrangement clip. The walk is depth-first in SoundList order and stops at the first
-sample. A `.wav` name in the project is the `.ogg` of the same stem in the bank.
+(`New Mixer 3`) and each arrangement clip. The walk is depth-first in SoundList order. A cue that is not a
+mode window plays the first sample. A `.wav` name in the project is the `.ogg` of the same stem in the bank.
+
+A `*_mode_N` clip is a window on a shared arrangement (`TimeLineStartPosition` .. `TimeLineEndPosition`).
+The cue plays every loop-box stem whose own window overlaps that clip, layered and looped, and crossfades
+with the clip's `MasterModeFadeTime` / `SourceModeFadeTime`. In this bank each retail mode window holds one
+stem, so the cue switches to that stem instead of always playing the arrangement's first sample. A window
+that covers two stems layers both (the mixer allows nine). Stems outside the window belong to the other modes.
 
 | Cue | Kind | File |
 | --- | --- | --- |
@@ -20,8 +26,11 @@ sample. A `.wav` name in the project is the `.ogg` of the same stem in the bank.
 | `newage_environment` | music-channel loop | `NewAgeContemp.ogg` |
 | `asian_environment` | music-channel loop | `mystic.ogg` |
 | `roman_environment` | music-channel loop | `RomanBath.ogg` |
-| `menu_music` | music-channel loop | `UI_Music1_3.ogg` |
-| `nirvana_mode_N`, `tokyo_mode_N`, `roman_mode_N`, `indian_mode_N`, `tropical_mode_N`, `new_age_mode_N` | music-channel loop | the first stem of that arrangement only |
+| `menu_music` | music-channel loop | `UI_Music1_3.ogg` (first sample; the menu arrangement has one stem) |
+| `nirvana_mode_N` | layered music loop | the Nirvana stem in that mode's window (`nirvana1.ogg` … `nirvana7.ogg`) |
+| `tokyo_mode_1`, `tokyo_mode_2` | layered music loop | `tokyo1.ogg`, `tokyo2.ogg` |
+| `roman_mode_N`, `indian_mode_N`, `new_age_mode_N` | layered music loop | `romanN.ogg`, `indianN.ogg`, `newageN.ogg` |
+| `tropical_mode_1`, `tropical_mode_2` | layered music loop | `tropical1.ogg`, `tropical2.ogg` |
 | `stop_music` | stop | the music channel |
 | `stop_environments`, `stop_waves` | stop | the environment voice (unused by this table; beds are on the music channel) |
 | `stop_sfx` | stop | every looping SFX voice |
@@ -31,20 +40,33 @@ sample. A `.wav` name in the project is the `.ogg` of the same stem in the bank.
 `soundlevel` is the SFX group. `musiclevel` is the music channel. Both are the M5 per-mille prefs. `options.lua`
 has no mute checkbox; `soundoff` still mutes the master if it is set.
 
-The menu plays `menu_music` when it is shown. A level plays its environment bed once, when the clock starts.
-Retry leaves that bed running. Returning to the map posts `stop_music`, `stop_environments` and `stop_sfx`
-before the map is shown. A service seats with `client_place` and finishes with `client_finish`.
+The menu plays `menu_music` when it is shown. A level plays its environment bed once, when the clock starts,
+then posts the mode for the current nirvana percent (`SpaSim::syncMusic`). Both use the music channel, so the
+mode replaces the bed. Retry leaves that mode running and does not post a lower band again. A later band still
+advances. Returning to the map posts `stop_music`, `stop_environments` and `stop_sfx` before the map is shown.
+A service seats with `client_place` and finishes with `client_finish`.
+
+`music_range_1` and `music_range_2` (`configs/config.xml`, retail 25 and 50) are percents of the level's
+`<client_nirvana>` goal. The percent is `(int)(nirvana * 100 / goal)`, matching the EXE's float divide and
+truncate. Below range 1 the cue is mode 1, from range 1 until range 2 it is mode 2, and at range 2 and above
+it is mode 3. Bamboo (`location00`) posts `nirvana_mode_N`. Tokyo, New Age, Asian and Roman post
+`tokyo_mode_N`, `new_age_mode_N`, `indian_mode_N` and `roman_mode_N`. The line is
+`[rachel] music_range percent=<n> band=<0|1|2> <event>`.
+
+Bamboo uses the Nirvana arrangement rather than the EXE's location-0 trio, which is `tropical_mode_1..3`.
+`tropical_mode_3` is not in this CAD, so a Bamboo day that crosses range 2 would otherwise post an unknown
+name. `nirvana_mode_1` through `nirvana_mode_3` are in the bank, one stem each.
 
 ## Not simulated
 
 These are silent or simplified. They are not reported as unknown events when the table has a row for them.
 
-- The rest of an arrangement after its first sample. Nirvana modes do not stack `nirvana1`–`nirvana7`. The same
-  is true of the Tokyo, Roman, Indian, tropical and new-age modes.
+- Stems that sit outside a mode's window. They are the other modes of the same arrangement, not a skipped
+  layer of this cue. Delays, envelopes, randomizers, repeaters, mutual exclusion and the VST plugins are not run.
 - `tokyo_mode_3` and `tropical_mode_3` are strings in the EXE and have no arrangement clip in this CAD, so a
-  `SoundEvent` of that name is unknown and silent.
-- Delays, envelopes, randomizers, repeaters, mutual exclusion and the VST plugins in the project.
-- `music_range_1` / `music_range_2` (`configs/config.xml`) do not change the bed as the nirvana count grows.
+  `SoundEvent` of that name is unknown and silent. Nothing in this port invents a sample for them.
+- The nirvana room's own 7-step index (the EXE function that counts finished clients against a per-level vector
+  and posts `nirvana_mode_1` .. `nirvana_mode_7`) is not run. The spa's three `music_range` bands are.
 - `stop_sfx` does not cut a one-shot that has already started. Looping SFX are tagged and do stop.
 - Headless runs do not decode music streams (`setSkipDecode`). The play and stop lines are still logged. One-shots
   are decoded. A windowed run uses the audio device when one opens.
