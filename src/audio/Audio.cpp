@@ -430,6 +430,12 @@ void Audio::event(const std::string& name) {
       } else if (def.stopGroup == StopGroup::Environments) {
         log("[audio] " + name + " -> stop environments");
         stopEnvironment();
+      } else if (def.stopGroup == StopGroup::Sfx) {
+        // Looping SFX are tagged with their event index. Oneshots are not, and play out.
+        log("[audio] " + name + " -> stop sfx");
+        const std::vector<EventDef>& all = table_.events();
+        for (std::size_t i = 0; i < all.size(); ++i)
+          if (all[i].group == Group::Sfx && all[i].kind == Kind::Loop) mixer_.release(static_cast<int>(i), 0);
       } else if (def.stopTarget >= 0) {
         const EventDef& target = table_.events()[static_cast<std::size_t>(def.stopTarget)];
         log("[audio] " + name + " -> stop " + target.name);

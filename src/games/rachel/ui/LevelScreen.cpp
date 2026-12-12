@@ -31,6 +31,18 @@ void moveTo(SceneObject& obj, gfx::PointF world) {
   obj.pos = {world.x - parent.x, world.y - parent.y};
 }
 
+// The EXE posts the singular name. The CAD mixer is `bamboo_environments` and the table aliases it.
+const char* environmentEvent(const std::string& location) {
+  const int n = location.size() > 9 ? std::atoi(location.c_str() + 9) : 0;
+  switch (n) {
+    case 1: return "tokyo_environment";
+    case 2: return "newage_environment";
+    case 3: return "asian_environment";
+    case 4: return "roman_environment";
+    default: return "bamboo_environment";
+  }
+}
+
 void showQuiet(Scene& scene, SceneObject& obj) {
   const StateDoc* visible = obj.doc().state("visible");
   if (visible && visible->inScript.empty() && visible->inWindowScript.empty()) scene.setState(obj, "visible");
@@ -77,7 +89,9 @@ bool LevelScreen::open(const std::string& configXml, const std::string& location
     log("[rachel] level gui missing: " + plan_.guiPath);
   }
 
-  sim_ = std::make_unique<SpaSim>(plan_, [this](const std::string& line) { log(line); });
+  sim_ = std::make_unique<SpaSim>(
+      plan_, [this](const std::string& line) { log(line); },
+      [this](const std::string& name) { playSound(name); });
   showStations();
 
   std::string stations;
@@ -96,6 +110,10 @@ bool LevelScreen::open(const std::string& configXml, const std::string& location
     const std::string title = (plan_.goals.place.empty() ? location : plan_.goals.place) + " " + std::to_string(levelNumber);
     paint(*gui_, "level_value", title);
   }
+  // One location bed on the music channel. Retry leaves it running; the map stops it.
+  const char* bed = environmentEvent(location);
+  log(std::string("[rachel] music ") + bed);
+  playSound(bed);
   return true;
 }
 

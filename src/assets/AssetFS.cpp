@@ -63,22 +63,34 @@ AssetFS::AssetFS(const std::string& assetsRoot, const std::string& userDir, Mode
 
 // Vanilla ships its audio only inside `cadi/*.CAD`; Reforged ships it extracted as `cadi/audio/`. Serve the container's
 // Oggs under that path only when the directory is absent, and after the loose files so those still win.
+// Rachel's Retreat ships the bank as a sibling of `assets/` (`RachelsRetreat11-18.CAD`), not under `assets/cadi/`.
 void AssetFS::mountCad(const std::string& assetsRoot) {
+  auto mountDir = [this](const fs::path& dir) {
+    std::error_code ec;
+    if (!fs::is_directory(dir, ec)) return;
+    std::vector<fs::path> cads;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+      std::string ext = platform::pathToUtf8(it->path().extension());
+      for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+      if (ext == ".cad" && it->is_regular_file(ec)) cads.push_back(it->path());
+    }
+    std::sort(cads.begin(), cads.end());
+    for (const fs::path& p : cads) {
+      std::string err;
+      if (auto src = CadSource::open(p, err)) addSource(std::move(src));
+      else std::fprintf(stderr, "warning: ignoring CAD %s: %s\n", platform::pathToUtf8(p.filename()).c_str(), err.c_str());  // audio is optional
+    }
+  };
   std::error_code ec;
-  const fs::path cadi = platform::pathFromUtf8(assetsRoot) / "cadi";
-  if (!fs::is_directory(cadi, ec) || fs::is_directory(cadi / "audio", ec)) return;
-  std::vector<fs::path> cads;
-  for (fs::directory_iterator it(cadi, ec), end; !ec && it != end; it.increment(ec)) {
-    std::string ext = platform::pathToUtf8(it->path().extension());
-    for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    if (ext == ".cad" && it->is_regular_file(ec)) cads.push_back(it->path());
+  const fs::path root = platform::pathFromUtf8(assetsRoot);
+  const fs::path cadi = root / "cadi";
+  if (fs::is_directory(cadi, ec)) {
+    if (fs::is_directory(cadi / "audio", ec)) return;  // loose files already indexed
+    mountDir(cadi);
+    return;
   }
-  std::sort(cads.begin(), cads.end());
-  for (const fs::path& p : cads) {
-    std::string err;
-    if (auto src = CadSource::open(p, err)) addSource(std::move(src));
-    else std::fprintf(stderr, "warning: ignoring CAD %s: %s\n", platform::pathToUtf8(p.filename()).c_str(), err.c_str());  // audio is optional
-  }
+  const fs::path parent = root.parent_path();
+  if (!parent.empty() && parent != root) mountDir(parent);
 }
 
 void AssetFS::addSource(std::unique_ptr<AssetSource> source) {

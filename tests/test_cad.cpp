@@ -323,3 +323,28 @@ TEST_CASE("vanilla CAD: directory facts, and every served Ogg equals Reforged's 
   REQUIRE(alt);
   CHECK(alt->size() == 190267);
 }
+
+TEST_CASE("AssetFS mounts a CAD beside assets when assets/cadi is absent; a cadi/audio directory hides it") {
+  const fs::path root = makeTemp("sibling_cad");
+  const fs::path assets = root / "assets";
+  fs::create_directories(assets);
+  writeFile(assets / "note.txt", "x");
+  writeFile(root / "Game.CAD", makeCad({{"Resources\\SFX\\button_click.ogg", ogg("-click")}}));
+  {
+    AssetFS a(assets.string(), "");
+    REQUIRE(a.error().empty());
+    auto b = a.readFile("cadi/audio/button_click.ogg");
+    REQUIRE(b);
+    CHECK(str(*b) == ogg("-click"));
+    CHECK(a.readFile("note.txt"));
+  }
+  writeFile(assets / "cadi" / "audio" / "local.ogg", "loose");
+  {
+    AssetFS a(assets.string(), "");
+    auto local = a.readFile("cadi/audio/local.ogg");
+    REQUIRE(local);
+    CHECK(str(*local) == "loose");
+    CHECK_FALSE(a.readFile("cadi/audio/button_click.ogg"));
+  }
+  fs::remove_all(root);
+}

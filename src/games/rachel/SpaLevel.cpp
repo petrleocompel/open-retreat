@@ -126,11 +126,16 @@ std::vector<gfx::PointF> readWaitingPoints(std::string_view zoneXml) {
   return out;
 }
 
-SpaSim::SpaSim(SpaLevelPlan plan, std::function<void(const std::string&)> log)
-    : plan_(std::move(plan)), log_(std::move(log)), runs_(plan_.clients.size()), occupant_(plan_.stations.size(), -1) {}
+SpaSim::SpaSim(SpaLevelPlan plan, std::function<void(const std::string&)> log, std::function<void(const std::string&)> cue)
+    : plan_(std::move(plan)), log_(std::move(log)), cue_(std::move(cue)), runs_(plan_.clients.size()),
+      occupant_(plan_.stations.size(), -1) {}
 
 void SpaSim::note(const std::string& line) {
   if (log_) log_(line);
+}
+
+void SpaSim::cue(const std::string& name) {
+  if (cue_) cue_(name);
 }
 
 void SpaSim::placeStation(const std::string& type, float x, float y) {
@@ -268,6 +273,7 @@ void SpaSim::serve(double dt) {
     std::snprintf(buf, sizeof buf, "[rachel] depart client %zu station %s karma +%d = %d nirvana %d/%d", i, station.c_str(),
                   r.award, karma_, nirvana_, plan_.goals.clients);
     note(buf);
+    cue("client_finish");
     hud();
     if (nirvana_ >= plan_.goals.clients && karma_ >= plan_.goals.karma) resolve(SpaEnd::Win);
     if (!playing_) return;
@@ -355,6 +361,7 @@ void SpaSim::tryAssign(int client, int station) {
   char buf[96];
   std::snprintf(buf, sizeof buf, "[rachel] assign client %d -> %s service=%ds", client, s.type.c_str(), s.clientTime);
   note(buf);
+  cue("client_place");
 }
 
 bool SpaSim::press(float x, float y) {

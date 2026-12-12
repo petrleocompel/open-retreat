@@ -55,7 +55,7 @@ struct MusicRoles {
   std::vector<MusicClip> clips;  // non-empty: the arrangement is a clip timeline (port_music), not roles
 };
 
-enum class StopGroup { None, Music, Environments };
+enum class StopGroup { None, Music, Environments, Sfx };
 
 // The rows of a game's generated event table (a game's AudioEvents.inc expands to these four arrays).
 struct StaticEvent {

@@ -9,6 +9,7 @@
 
 #include "assets/AssetFS.h"
 #include "audio/Prefs.h"
+#include "games/rachel/AudioEvents.h"
 #include "games/rachel/RachelWorld.h"
 #include "games/rachel/ui/GameWindow.h"
 #include "games/rachel/ui/MainMenuScreen.h"
@@ -314,6 +315,10 @@ class RachelModule : public script::GameModule {
   }
   void attach(ScriptContext& ctx) const override { ctx.gameState = std::make_unique<RachelWorld>(ctx); }
 
+  std::unique_ptr<const audio::EventTable> makeAudioEvents(const assets::AssetFS& fs) const override {
+    return cadiAudioEvents(fs);
+  }
+
   void registerStubs(lua_State* L, ScriptContext& ctx) const override {
     script::registerStubRows(L, ctx, kStubs, std::size(kStubs));
   }
@@ -363,7 +368,7 @@ class RachelModule : public script::GameModule {
     ctx.wm.addWindowType("GameWindow", [&ctx](ui::WindowManager& wm) { return std::make_unique<GameWindow>(wm, ctx); });
     ctx.wm.addWindowType("CMutantButton", [&ctx](ui::WindowManager& wm) { return std::make_unique<MutantButton>(wm, ctx); });
     // options.lua's volume rows are SoundSliders named sfxlevelslider / musiclevelslider. OptionsWindow and
-    // SaveVolumes already read those names; the live level goes through the engine volume hook (M6 plays it).
+    // SaveVolumes store them; the live level is the engine volume hook, and CADI playback uses those levels.
     ctx.wm.addWindowType("SoundSlider", [](ui::WindowManager& wm) { return std::make_unique<ui::SliderWindow>(wm); });
     ctx.wm.addWindowType("ListBox", [](ui::WindowManager& wm) { return std::make_unique<UserListWindow>(wm); });
   }

@@ -364,6 +364,19 @@ std::unique_ptr<CadSource> CadSource::open(const fs::path& path, std::string& er
     for (const auto& [from, alias] : kReforgedAlias)
       if (lowBase == from) serve(std::string("cadi/audio/") + alias, n);
   }
+  // Rachel's bank keeps the CADI project (events, arrangements) as one XML entry beside the Oggs. Chocolatier looks
+  // up Oggs only; an extra `cadi/project.xml` does not change those names.
+  for (const Raw& r : raw) {
+    if (r.size < 5 || r.size > 8u * 1024u * 1024u) continue;
+    char mag[5];
+    if (!readAt(f, r.offset, reinterpret_cast<std::byte*>(mag), 5) || std::memcmp(mag, "<?xml", 5) != 0) continue;
+    const std::uint32_t peek = std::min<std::uint32_t>(r.size, 256);
+    std::string head(peek, '\0');
+    if (!readAt(f, r.offset, reinterpret_cast<std::byte*>(head.data()), peek)) continue;
+    if (head.find("<Project") == std::string::npos) continue;
+    serve("cadi/project.xml", {"", r.offset, r.size});
+    break;
+  }
   return src;
 }
 

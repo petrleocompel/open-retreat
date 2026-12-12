@@ -180,6 +180,11 @@ void GameController::endingComic(int, int) {
 // 0x476690 (and 0x4767a0, back from a level). Progress is the current user's prefs (last_location, level flags),
 // already on disk; the map reads them here.
 void GameController::toMap(int, int) {
+  // The level bed is one music-channel loop. Stop it, and any station loop the scene started, before the map is shown
+  // so a return does not leave the bed running under the map.
+  script::soundEvent(ctx_, "stop_music");
+  script::soundEvent(ctx_, "stop_environments");
+  script::soundEvent(ctx_, "stop_sfx");
   if (spa_) {
     spa_->stop();
     spa_ = nullptr;

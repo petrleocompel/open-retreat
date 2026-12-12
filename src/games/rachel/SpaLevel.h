@@ -56,7 +56,9 @@ enum class SpaEnd { None, Win, FailClients, FailKarma };
 // with "[rachel] ".
 class SpaSim {
  public:
-  SpaSim(SpaLevelPlan plan, std::function<void(const std::string&)> log);
+  // `cue` receives a SoundEvent name when a client is seated (`client_place`) or finishes (`client_finish`).
+  SpaSim(SpaLevelPlan plan, std::function<void(const std::string&)> log,
+         std::function<void(const std::string&)> cue = {});
 
   void placeStation(const std::string& type, float x, float y);
   // Play has begun: time starts at 0. A second start without retry is ignored.
@@ -94,6 +96,7 @@ class SpaSim {
   };
 
   void note(const std::string& line);
+  void cue(const std::string& name);
   void hud();
   void resolve(SpaEnd end);
   void arriveAndWait();
@@ -104,6 +107,7 @@ class SpaSim {
 
   SpaLevelPlan plan_;
   std::function<void(const std::string&)> log_;
+  std::function<void(const std::string&)> cue_;
   std::vector<ClientRun> runs_;
   std::vector<int> occupant_;  // client index, or -1
   int selected_ = -1;

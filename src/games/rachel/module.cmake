@@ -2,6 +2,7 @@
 # -DCHOCO_GAME_RACHEL=OFF leaves it out.
 choco_game_module(rachel
   SOURCES
+    AudioEvents.cpp
     GameController.cpp
     LevelGoals.cpp
     SpaLevel.cpp

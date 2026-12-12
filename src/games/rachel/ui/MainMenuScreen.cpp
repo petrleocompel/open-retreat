@@ -37,6 +37,7 @@ bool MainMenuScreen::build() {
 void MainMenuScreen::activate(double nowMs) {
   SceneScreen::activate(nowMs);
   showPlayer();  // Clear the scene's sample name while the first-run dialog is open.
+  playSound("menu_music");
 }
 
 void MainMenuScreen::finishLoading() {

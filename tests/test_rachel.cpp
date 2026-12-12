@@ -1,12 +1,16 @@
 // The Rachel's Retreat module stub (port/DECISIONS.md M0): registration, detection, the assets.pfp requirement.
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <string>
 
 #include "assets/AssetFS.h"
+#include "audio/OggStream.h"
+#include "audio/Pcm.h"
 #include "games/Registry.h"
+#include "games/rachel/AudioEvents.h"
 #include "games/rachel/LevelGoals.h"
 #include "games/rachel/SpaLevel.h"
 #include "games/rachel/scene/SceneDoc.h"
@@ -131,8 +135,10 @@ TEST_CASE("rachel spa: config, busy station, service, win, failure, retry, stop"
   plan.stations.push_back({"R1", 1, 2, 10});
   plan.waiting = {{10, 10}, {40, 10}};
 
-  std::vector<std::string> lines;
-  games::rachel::SpaSim sim(plan, [&](const std::string& line) { lines.push_back(line); });
+  std::vector<std::string> lines, cues;
+  games::rachel::SpaSim sim(
+      plan, [&](const std::string& line) { lines.push_back(line); },
+      [&](const std::string& name) { cues.push_back(name); });
   sim.placeStation("R4", 100, 100);
   sim.placeStation("R1", 200, 100);
   sim.start();
@@ -167,6 +173,8 @@ TEST_CASE("rachel spa: config, busy station, service, win, failure, retry, stop"
   CHECK(wins == 1);
   CHECK(busy == 1);
   CHECK(mismatch == 1);
+  CHECK(std::count(cues.begin(), cues.end(), "client_place") == 2);
+  CHECK(std::count(cues.begin(), cues.end(), "client_finish") == 2);
 
   games::rachel::SpaLevelPlan failPlan;
   failPlan.goals.clients = 3;
@@ -205,4 +213,180 @@ TEST_CASE("rachel spa: config, busy station, service, win, failure, retry, stop"
   }
   CHECK(stopped == 1);
   CHECK(clocks == 2);
+}
+
+TEST_CASE("rachel cadi project: a UI cue, a service cue and a music bed, plus stops") {
+  const std::filesystem::path dir = std::filesystem::path(CHOCO_TEST_OUT) / "rachel_cadi_proj";
+  std::filesystem::remove_all(dir);
+  std::filesystem::create_directories(dir / "cadi" / "audio");
+  for (const char* name : {"button_click.ogg", "client_finish.ogg", "Gyro_loop.ogg", "BambooIsland.ogg", "UI_Music1_3.ogg"})
+    std::ofstream(dir / "cadi" / "audio" / name) << "x";
+  std::ofstream(dir / "cadi" / "project.xml") << R"xml(<?xml version="1.0" ?>
+<Project>
+  <PropertySet>
+    <Name>button_click</Name>
+    <PlayerType>MixerChannel</PlayerType>
+    <Parent>New Mixer 2</Parent>
+    <ChildName>button_click.ogg clip</ChildName>
+  </PropertySet>
+  <PropertySet>
+    <Name>button_click.ogg clip</Name>
+    <PlayerType>LoopBox</PlayerType>
+    <ResourceName>SFX\button_click.ogg</ResourceName>
+  </PropertySet>
+  <PropertySet>
+    <Name>client_finish</Name>
+    <PlayerType>MixerChannel</PlayerType>
+    <Parent>New Mixer 2</Parent>
+    <ChildName>client_finish.ogg clip</ChildName>
+  </PropertySet>
+  <PropertySet>
+    <Name>client_finish.ogg clip</Name>
+    <PlayerType>LoopBox</PlayerType>
+    <ResourceName>SFX\client_finish.ogg</ResourceName>
+  </PropertySet>
+  <PropertySet>
+    <Name>Gyro_loop</Name>
+    <PlayerType>MixerChannel</PlayerType>
+    <Parent>New Mixer 2</Parent>
+    <ChildName>Gyro_loop.ogg clip</ChildName>
+  </PropertySet>
+  <PropertySet>
+    <Name>Gyro_loop.ogg clip</Name>
+    <PlayerType>LoopBox</PlayerType>
+    <ResourceLoopEnabled>true</ResourceLoopEnabled>
+    <ResourceName>SFX\Gyro_loop.ogg</ResourceName>
+  </PropertySet>
+  <PropertySet>
+    <Name>bamboo_environments</Name>
+    <PlayerType>MixerChannel</PlayerType>
+    <Parent>New Mixer 3</Parent>
+    <ChildName>BambooIsland.ogg clip</ChildName>
+  </PropertySet>
+  <PropertySet>
+    <Name>BambooIsland.ogg clip</Name>
+    <PlayerType>LoopBox</PlayerType>
+    <ResourceLoopEnabled>true</ResourceLoopEnabled>
+    <ResourceName>environments\BambooIsland.ogg</ResourceName>
+  </PropertySet>
+  <PropertySet>
+    <Name>menu_music</Name>
+    <PlayerType>ArrangementClip</PlayerType>
+    <ResourceName>New Arrangement 2</ResourceName>
+    <TimeLineLoopEnabled>true</TimeLineLoopEnabled>
+  </PropertySet>
+  <PropertySet>
+    <Name>New Arrangement 2</Name>
+    <PlayerType>Arrangement</PlayerType>
+    <SoundList><StringList><String>UI_Music1_3</String><String>not_a_sample</String></StringList></SoundList>
+  </PropertySet>
+  <PropertySet>
+    <Name>UI_Music1_3</Name>
+    <PlayerType>MixerChannel</PlayerType>
+    <Parent>Track 4</Parent>
+    <ChildName>UI_Music1_3.ogg clip</ChildName>
+  </PropertySet>
+  <PropertySet>
+    <Name>UI_Music1_3.ogg clip</Name>
+    <PlayerType>LoopBox</PlayerType>
+    <ResourceLoopEnabled>true</ResourceLoopEnabled>
+    <ResourceName>music\UI_Music1_3.ogg</ResourceName>
+  </PropertySet>
+  <PropertySet>
+    <Name>Music Volume</Name>
+    <PlayerType>Arrangement</PlayerType>
+    <Parent>Events</Parent>
+  </PropertySet>
+</Project>
+)xml";
+
+  assets::AssetFS fs(dir.string(), "");
+  REQUIRE(fs.ok());
+  const auto table = games::rachel::cadiAudioEvents(fs);
+  REQUIRE(table);
+  const audio::EventDef* click = table->lookup("button_click");
+  REQUIRE(click);
+  CHECK(click->kind == audio::Kind::Oneshot);
+  CHECK(click->group == audio::Group::Sfx);
+  CHECK(click->files.at(0) == "button_click.ogg");
+  const audio::EventDef* service = table->lookup("client_finish");
+  REQUIRE(service);
+  CHECK(service->kind == audio::Kind::Oneshot);
+  CHECK(service->fileRes.at(0).primary == "cadi/audio/client_finish.ogg");
+  const audio::EventDef* loop = table->lookup("Gyro_loop");
+  REQUIRE(loop);
+  CHECK(loop->kind == audio::Kind::Loop);
+  const audio::EventDef* bed = table->lookup("bamboo_environment");
+  REQUIRE(bed);
+  CHECK(bed->kind == audio::Kind::MusicFile);
+  CHECK(bed->loop);
+  CHECK(bed->files.at(0) == "BambooIsland.ogg");
+  CHECK(table->lookup("bamboo_environments")->files.at(0) == "BambooIsland.ogg");
+  const audio::EventDef* menu = table->lookup("menu_music");
+  REQUIRE(menu);
+  CHECK(menu->kind == audio::Kind::MusicFile);
+  CHECK(menu->files.size() == 1);
+  CHECK(menu->files.at(0) == "UI_Music1_3.ogg");
+  CHECK(table->lookup("stop_music")->stopGroup == audio::StopGroup::Music);
+  CHECK(table->lookup("stop_sfx")->stopGroup == audio::StopGroup::Sfx);
+  CHECK(table->lookup("stop_environments")->stopGroup == audio::StopGroup::Environments);
+  CHECK(table->lookup("stop_Gyro_loop")->stopTarget >= 0);
+  CHECK(table->lookup("Music Volume")->kind == audio::Kind::Volume);
+  std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("rachel CAD bank: symbol lookup and decode of one UI cue, one service cue and one music bed") {
+  const std::filesystem::path real = std::filesystem::path(CHOCO_RACHEL_ASSETS).parent_path() / "RachelsRetreat11-18.CAD";
+  if (!std::filesystem::is_regular_file(real)) return;
+  const std::filesystem::path root = std::filesystem::path(CHOCO_TEST_OUT) / "rachel_cad_mount";
+  std::filesystem::remove_all(root);
+  std::filesystem::create_directories(root / "assets");
+  std::error_code ec;
+  std::filesystem::create_symlink(real, root / "RachelsRetreat11-18.CAD", ec);
+  if (ec) return;
+
+  assets::AssetFS fs((root / "assets").string(), "");
+  REQUIRE(fs.ok());
+  const auto click = fs.readFile("cadi/audio/button_click.ogg");
+  const auto service = fs.readFile("cadi/audio/client_finish.ogg");
+  const auto bed = fs.readFile("cadi/audio/BambooIsland.ogg");
+  const auto menu = fs.readFile("cadi/audio/UI_Music1_3.ogg");
+  REQUIRE(click);
+  REQUIRE(service);
+  REQUIRE(bed);
+  REQUIRE(menu);
+  REQUIRE(fs.readText("cadi/project.xml"));
+
+  const auto table = games::rachel::cadiAudioEvents(fs);
+  REQUIRE(table);
+  CHECK(table->lookup("button_click")->kind == audio::Kind::Oneshot);
+  CHECK(table->lookup("client_finish")->kind == audio::Kind::Oneshot);
+  CHECK(table->lookup("client_place")->kind == audio::Kind::Oneshot);
+  const audio::EventDef* music = table->lookup("menu_music");
+  REQUIRE(music);
+  CHECK(music->kind == audio::Kind::MusicFile);
+  CHECK(music->files.at(0) == "UI_Music1_3.ogg");
+  const audio::EventDef* env = table->lookup("bamboo_environment");
+  REQUIRE(env);
+  CHECK(env->kind == audio::Kind::MusicFile);
+  CHECK(env->files.at(0) == "BambooIsland.ogg");
+  CHECK(table->lookup("tokyo_environment")->files.at(0) == "TokyoRain.ogg");
+  CHECK(table->lookup("newage_environment")->files.at(0) == "NewAgeContemp.ogg");
+  CHECK(table->lookup("asian_environment")->files.at(0) == "mystic.ogg");
+  CHECK(table->lookup("roman_environment")->files.at(0) == "RomanBath.ogg");
+  CHECK(table->lookup("tokyo_mode_3") == nullptr);
+
+  for (const assets::Bytes* bytes : {&*click, &*service}) {
+    audio::DecodeError err = audio::DecodeError::None;
+    const auto pcm = audio::decodeOgg(reinterpret_cast<const std::uint8_t*>(bytes->data()), bytes->size(), &err);
+    REQUIRE(pcm);
+    CHECK(pcm->frames() > 0);
+    CHECK(err == audio::DecodeError::None);
+  }
+  auto stream = audio::OggStream::open(reinterpret_cast<const std::uint8_t*>(bed->data()), bed->size());
+  REQUIRE(stream);
+  CHECK(stream->totalFrames() > 0);
+  int16_t frame[2] = {};
+  CHECK(stream->read(frame, 1) == 1);
+  std::filesystem::remove_all(root);
 }
