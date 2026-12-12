@@ -32,6 +32,8 @@ class LevelScreen : public SceneScreen {
 
  private:
   void showStations();
+  void drawClients(gfx::Renderer& r, gfx::PointF origin, float alpha) const;
+  void noteSprite();
   void refreshHud();
   void openDialog(SpaEnd end);
   void fillDialog();
@@ -45,6 +47,7 @@ class LevelScreen : public SceneScreen {
   double last_ = -1;
   bool wantDialog_ = false;
   bool dialogFilled_ = false;
+  bool spriteNoted_ = false;
   std::string dialogScript_;
 };
 

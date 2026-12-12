@@ -64,8 +64,16 @@ bool LevelScreen::open(const std::string& configXml, const std::string& location
     log("[rachel] level " + location + " " + level + " is not in configs/config.xml");
     return false;
   }
-  if (std::optional<std::string> zone = ctx_.fs.readText(plan_.zoneFile)) plan_.waiting = readWaitingPoints(*zone);
-  else log("[rachel] level zones missing: " + plan_.zoneFile);
+  if (std::optional<std::string> zone = ctx_.fs.readText(plan_.zoneFile)) {
+    const ZoneLayout layout = readZoneLayout(*zone);
+    plan_.waiting = layout.waiting;
+    plan_.door = layout.door;
+    plan_.exitPoint = layout.exitPoint;
+    plan_.hasDoor = layout.hasDoor;
+    plan_.hasExit = layout.hasExit;
+  } else {
+    log("[rachel] level zones missing: " + plan_.zoneFile);
+  }
 
   if (!ctx_.fs.exists(plan_.scenePath)) {
     log("[rachel] level scene missing: " + plan_.scenePath);
@@ -137,6 +145,35 @@ void LevelScreen::showStations() {
   }
 }
 
+void LevelScreen::noteSprite() {
+  if (spriteNoted_ || !sim_ || sim_->walkers().empty()) return;
+  spriteNoted_ = true;
+  // Bamboo Island level 1's clients are housewives. These frames live in scenes/locations/common/common.rxm,
+  // which the location scene already loads. h_w_d / h_w_u are the down and up walk cycles (even frame numbers);
+  // h_s_00 is the stand.
+  log("[rachel] walk sprite h_w_d_18");
+}
+
+void LevelScreen::drawClients(gfx::Renderer& r, gfx::PointF origin, float alpha) const {
+  Scene* level = scene();
+  if (!level || !sim_ || alpha <= 0) return;
+  // The walk sheets step by two: h_w_d_18, h_w_d_20, ... h_w_d_52 (18 frames). The scene's own dr/ur states play
+  // them at 80 ms. A stand-in uses h_s_00. Facing right mirrors the art; the sheets themselves face left.
+  const int step = static_cast<int>(sim_->time() * 1000.0 / 80.0);
+  const int frameNo = 18 + (step % 18) * 2;
+  for (const SpaSim::SpaWalker& w : sim_->walkers()) {
+    const bool down = w.dirY >= 0;
+    const bool flip = w.dirX > 0;
+    char frame[32];
+    if (w.walking) std::snprintf(frame, sizeof frame, "h_w_%c_%d", down ? 'd' : 'u', frameNo);
+    else std::snprintf(frame, sizeof frame, "h_s_00");
+    const gfx::PointF at{origin.x + w.x, origin.y + w.y};
+    if (level->drawFrame(r, frame, at, alpha, flip)) continue;
+    r.fillRect({at.x - 6, at.y - 28, 12, 22}, {0.93f, 0.45f, 0.22f, alpha}, gfx::Blend::Normal);
+    r.fillRect({at.x - 5, at.y - 36, 10, 10}, {0.98f, 0.82f, 0.55f, alpha}, gfx::Blend::Normal);
+  }
+}
+
 void LevelScreen::refreshHud() {
   if (!sim_ || !gui_) return;
   const std::string karma = std::to_string(sim_->karma());
@@ -149,6 +186,7 @@ void LevelScreen::retry() {
   if (!sim_) return;
   wantDialog_ = false;
   dialogFilled_ = false;
+  spriteNoted_ = false;
   sim_->retry();
   refreshHud();
 }
@@ -177,6 +215,7 @@ void LevelScreen::update(double nowMs) {
   if (sim_ && sim_->playing()) {
     sim_->tick(dtMs / 1000.0);
     refreshHud();
+    noteSprite();
   }
   if (sim_)
     if (const SpaEnd end = sim_->takeEnd(); end != SpaEnd::None) openDialog(end);
@@ -185,6 +224,7 @@ void LevelScreen::update(double nowMs) {
 
 void LevelScreen::draw(gfx::Renderer& r, gfx::PointF origin, float alpha) const {
   SceneScreen::draw(r, origin, alpha);
+  drawClients(r, origin, alpha);
   if (gui_) gui_->draw(r, origin, alpha);
 }
 

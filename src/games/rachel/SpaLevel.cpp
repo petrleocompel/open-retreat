@@ -46,6 +46,13 @@ std::vector<std::string> splitTypes(std::string_view text) {
   return out;
 }
 
+// A client crosses the floor at this speed. The M4 clicks land on the waiting spot, so the walk does not have to
+// finish before those clicks.
+constexpr float kWalkPxPerSec = 160.f;
+constexpr int kWalkLogPx = 40;
+
+int rounded(float v) { return static_cast<int>(std::lround(v)); }
+
 const pugi::xml_node childNamed(const pugi::xml_node& parent, const char* name) {
   for (pugi::xml_node c = parent.first_child(); c; c = c.next_sibling())
     if (std::strcmp(c.name(), name) == 0) return c;
@@ -111,20 +118,39 @@ SpaLevelPlan readSpaLevel(std::string_view xml, std::string_view locationId, std
   return out;
 }
 
-std::vector<gfx::PointF> readWaitingPoints(std::string_view zoneXml) {
-  std::vector<gfx::PointF> out;
+namespace {
+
+void takePoint(const pugi::xml_node& n, gfx::PointF& into, bool& found) {
+  if (found) return;
+  const std::vector<double> nums = parseNumbers(n.attribute("pos").value());
+  if (nums.size() < 2) return;
+  into = {static_cast<float>(nums[0]), static_cast<float>(nums[1])};
+  found = true;
+}
+
+}  // namespace
+
+ZoneLayout readZoneLayout(std::string_view zoneXml) {
+  ZoneLayout out;
   assets::Xml doc;
   if (!doc.parse(zoneXml)) return out;
   const auto walk = [&](auto& self, const pugi::xml_node& n) -> void {
     if (std::strcmp(n.name(), "waiting") == 0) {
       const std::vector<double> nums = parseNumbers(n.attribute("pos").value());
-      for (std::size_t i = 0; i + 1 < nums.size(); i += 2) out.push_back({static_cast<float>(nums[i]), static_cast<float>(nums[i + 1])});
+      for (std::size_t i = 0; i + 1 < nums.size(); i += 2)
+        out.waiting.push_back({static_cast<float>(nums[i]), static_cast<float>(nums[i + 1])});
+    } else if (std::strcmp(n.name(), "door") == 0) {
+      takePoint(n, out.door, out.hasDoor);
+    } else if (std::strcmp(n.name(), "exit") == 0) {
+      takePoint(n, out.exitPoint, out.hasExit);
     }
     for (pugi::xml_node c = n.first_child(); c; c = c.next_sibling()) self(self, c);
   };
   walk(walk, doc.root());
   return out;
 }
+
+std::vector<gfx::PointF> readWaitingPoints(std::string_view zoneXml) { return readZoneLayout(zoneXml).waiting; }
 
 SpaSim::SpaSim(SpaLevelPlan plan, std::function<void(const std::string&)> log, std::function<void(const std::string&)> cue)
     : plan_(std::move(plan)), log_(std::move(log)), cue_(std::move(cue)), runs_(plan_.clients.size()),
@@ -242,18 +268,97 @@ int SpaSim::unserved() const {
   return n;
 }
 
+gfx::PointF SpaSim::waitPoint(std::size_t client) const {
+  if (plan_.waiting.empty()) return {};
+  return plan_.waiting[std::min(client, plan_.waiting.size() - 1)];
+}
+
+gfx::PointF SpaSim::arrivalPoint(std::size_t client) const {
+  if (plan_.hasDoor) return plan_.door;
+  return waitPoint(client);
+}
+
+void SpaSim::logWalkAt(std::size_t client) {
+  ClientRun& r = runs_[client];
+  const int x = rounded(r.pos.x), y = rounded(r.pos.y);
+  if (r.hasLog && r.logX == x && r.logY == y) return;
+  r.hasLog = true;
+  r.logX = x;
+  r.logY = y;
+  char buf[80];
+  std::snprintf(buf, sizeof buf, "[rachel] walk client %zu at %d,%d", client, x, y);
+  note(buf);
+}
+
+void SpaSim::beginWalk(std::size_t client, gfx::PointF to) {
+  ClientRun& r = runs_[client];
+  const float dx = to.x - r.pos.x, dy = to.y - r.pos.y;
+  const float dist = std::sqrt(dx * dx + dy * dy);
+  r.goal = to;
+  if (dist < 1.5f) {
+    r.pos = to;
+    r.walking = false;
+    return;
+  }
+  r.from = r.pos;
+  r.dirX = dx;
+  r.dirY = dy;
+  r.walking = true;
+  r.walkDur = std::max(0.35, static_cast<double>(dist) / static_cast<double>(kWalkPxPerSec));
+  r.walkLeft = r.walkDur;
+  r.hasLog = true;
+  r.logX = rounded(r.pos.x);
+  r.logY = rounded(r.pos.y);
+  char buf[96];
+  std::snprintf(buf, sizeof buf, "[rachel] walk client %zu from %d,%d to %d,%d", client, r.logX, r.logY, rounded(to.x),
+                rounded(to.y));
+  note(buf);
+}
+
+void SpaSim::departWalk(std::size_t client) {
+  ClientRun& r = runs_[client];
+  if (plan_.hasExit) beginWalk(client, plan_.exitPoint);
+  else {
+    r.walking = false;
+    r.shown = false;
+  }
+}
+
+void SpaSim::advanceWalks(double dt) {
+  for (std::size_t i = 0; i < runs_.size(); ++i) {
+    ClientRun& r = runs_[i];
+    if (!r.shown || !r.walking) continue;
+    r.walkLeft -= dt;
+    const float u = r.walkDur > 0 ? static_cast<float>(1.0 - std::max(0.0, r.walkLeft) / r.walkDur) : 1.f;
+    const float t = std::clamp(u, 0.f, 1.f);
+    r.pos = {r.from.x + (r.goal.x - r.from.x) * t, r.from.y + (r.goal.y - r.from.y) * t};
+    const bool done = r.walkLeft <= 0;
+    if (done) {
+      r.pos = r.goal;
+      r.walking = false;
+    }
+    const int x = rounded(r.pos.x), y = rounded(r.pos.y);
+    if (done || std::abs(x - r.logX) >= kWalkLogPx || std::abs(y - r.logY) >= kWalkLogPx) logWalkAt(i);
+    if (done && (r.phase == Phase::Departed || r.phase == Phase::Left)) r.shown = false;
+  }
+}
+
 void SpaSim::arriveAndWait() {
   for (std::size_t i = 0; i < runs_.size(); ++i) {
     ClientRun& r = runs_[i];
     const SpaClient& c = plan_.clients[i];
     if (r.phase == Phase::Scheduled && time_ + 0.001 >= c.arrive) {
       r.phase = Phase::Waiting;
+      r.shown = true;
+      r.pos = arrivalPoint(i);
       note("[rachel] arrive client " + std::to_string(i) + " at " + secs(c.arrive) + "s wants " + joinTypes(c.accepts));
+      beginWalk(i, waitPoint(i));
     }
     if (r.phase == Phase::Waiting && time_ + 0.001 >= c.arrive + c.patience) {
       r.phase = Phase::Left;
       if (selected_ == static_cast<int>(i)) selected_ = -1;
       note("[rachel] leave client " + std::to_string(i) + " unserved");
+      departWalk(i);
     }
   }
 }
@@ -274,6 +379,7 @@ void SpaSim::serve(double dt) {
                   r.award, karma_, nirvana_, plan_.goals.clients);
     note(buf);
     cue("client_finish");
+    departWalk(i);
     hud();
     if (nirvana_ >= plan_.goals.clients && karma_ >= plan_.goals.karma) resolve(SpaEnd::Win);
     if (!playing_) return;
@@ -285,6 +391,8 @@ void SpaSim::tick(double dtSeconds) {
   if (dtSeconds < 0) dtSeconds = 0;
   time_ += dtSeconds;
   arriveAndWait();
+  if (!playing_) return;
+  advanceWalks(dtSeconds);
   if (!playing_) return;
   serve(dtSeconds);
   if (!playing_) return;
@@ -358,10 +466,21 @@ void SpaSim::tryAssign(int client, int station) {
   r.award = s.intakeManna * s.clientTime;
   occupant_[static_cast<std::size_t>(station)] = client;
   selected_ = -1;
+  if (s.placed) beginWalk(static_cast<std::size_t>(client), {s.x, s.y});
   char buf[96];
   std::snprintf(buf, sizeof buf, "[rachel] assign client %d -> %s service=%ds", client, s.type.c_str(), s.clientTime);
   note(buf);
   cue("client_place");
+}
+
+std::vector<SpaSim::SpaWalker> SpaSim::walkers() const {
+  std::vector<SpaWalker> out;
+  for (std::size_t i = 0; i < runs_.size(); ++i) {
+    const ClientRun& r = runs_[i];
+    if (!r.shown) continue;
+    out.push_back({static_cast<int>(i), r.pos.x, r.pos.y, r.dirX, r.dirY, r.walking});
+  }
+  return out;
 }
 
 bool SpaSim::press(float x, float y) {

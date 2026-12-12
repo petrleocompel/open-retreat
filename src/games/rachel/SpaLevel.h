@@ -1,10 +1,13 @@
 #pragma once
 
-// Bamboo Island's playable loop (port/ROADMAP-M3-M7.md M4). The numbers come from configs/config.xml and the waiting
-// spots from the location's zone file. This is a vertical slice of the spa, not the original station simulation:
-// a matching station awards intake_manna * client_time karma and one Nirvana client; correct_station is the wait, in
-// seconds, before an unseated client leaves; a busy station refuses a second client; a station whose type the client
-// did not ask for is refused. Trauma, drinks, the nirvana room, workers and the CPP_* scene verbs are not simulated.
+// Bamboo Island's playable loop (port/ROADMAP-M3-M7.md M4, port/ROADMAP-POST-M7.md F1). The numbers come from
+// configs/config.xml and the door, waiting spots and exit from the location's zone file. This is a vertical slice of
+// the spa, not the original station simulation: a matching station awards intake_manna * client_time karma and one
+// Nirvana client; correct_station is the wait, in seconds, before an unseated client leaves; a busy station refuses a
+// second client; a station whose type the client did not ask for is refused. A client is drawn walking from the door
+// to a waiting spot, then to the station, then to the exit. The click still lands on the waiting spot, and service
+// time starts when the client is assigned, so the M4 timings stay put. Trauma, drinks, the nirvana room, workers and
+// the CPP_* scene verbs are not simulated.
 
 #include <functional>
 #include <string>
@@ -41,8 +44,23 @@ struct SpaLevelPlan {
   std::vector<SpaStation> stations;  // the location's start_stations, in file order
   std::vector<SpaClient> clients;
   std::vector<gfx::PointF> waiting;  // zone <waiting> points, client i uses point i
+  gfx::PointF door{};                // zone <door>, where a client appears
+  gfx::PointF exitPoint{};           // zone <exit>, where a client leaves
+  bool hasDoor = false;
+  bool hasExit = false;
   bool found = false;
 };
+
+// Door, exit and waiting points from a zone file. A missing tag leaves that point unset.
+struct ZoneLayout {
+  std::vector<gfx::PointF> waiting;
+  gfx::PointF door{};
+  gfx::PointF exitPoint{};
+  bool hasDoor = false;
+  bool hasExit = false;
+};
+
+ZoneLayout readZoneLayout(std::string_view zoneXml);
 
 // locationId / levelId are "location00" / "level00". Waiting points stay empty; the zone file is named only.
 SpaLevelPlan readSpaLevel(std::string_view xml, std::string_view locationId, std::string_view levelId);
@@ -82,8 +100,21 @@ class SpaSim {
 
   // A click in scene pixels. True when it lands on a waiting client or a placed station (the scene should not also
   // take it). Selecting a client, then a free matching station, assigns; a busy or wrong station stays as it is.
+  // A waiting client is hit at the waiting spot, including while still walking there.
   bool press(float x, float y);
   bool hotspot(float x, float y) const;
+
+  // One drawn client. Empty until that client has arrived; gone once the exit walk finishes (or immediately, when
+  // the zone has no exit).
+  struct SpaWalker {
+    int index = 0;
+    float x = 0;
+    float y = 0;
+    float dirX = 0;
+    float dirY = 1;
+    bool walking = false;
+  };
+  std::vector<SpaWalker> walkers() const;
 
  private:
   enum class Phase { Scheduled, Waiting, Serving, Departed, Left };
@@ -93,6 +124,18 @@ class SpaSim {
     int station = -1;
     double serveLeft = 0;
     int award = 0;
+    gfx::PointF pos{};
+    gfx::PointF from{};
+    gfx::PointF goal{};
+    float dirX = 0;
+    float dirY = 1;
+    bool walking = false;
+    bool shown = false;
+    double walkLeft = 0;
+    double walkDur = 0;
+    int logX = 0;
+    int logY = 0;
+    bool hasLog = false;
   };
 
   void note(const std::string& line);
@@ -101,6 +144,12 @@ class SpaSim {
   void resolve(SpaEnd end);
   void arriveAndWait();
   void serve(double dt);
+  void advanceWalks(double dt);
+  void beginWalk(std::size_t client, gfx::PointF to);
+  void departWalk(std::size_t client);
+  void logWalkAt(std::size_t client);
+  gfx::PointF waitPoint(std::size_t client) const;
+  gfx::PointF arrivalPoint(std::size_t client) const;
   bool nearestClient(float x, float y, int& index) const;
   bool nearestStation(float x, float y, int& index) const;
   void tryAssign(int client, int station);

@@ -125,6 +125,16 @@ TEST_CASE("rachel spa: config, busy station, service, win, failure, retry, stop"
   CHECK(waiting[0].x == doctest::Approx(382));
   CHECK(waiting[1].y == doctest::Approx(244));
 
+  const games::rachel::ZoneLayout zone = games::rachel::readZoneLayout(
+      "<zones><door pos=\"750, 50\"/><exit pos=\"795,0\"/><waiting pos=\"382,230, 410,244\"/></zones>");
+  CHECK(zone.hasDoor);
+  CHECK(zone.door.x == doctest::Approx(750));
+  CHECK(zone.door.y == doctest::Approx(50));
+  CHECK(zone.hasExit);
+  CHECK(zone.exitPoint.x == doctest::Approx(795));
+  CHECK(zone.exitPoint.y == doctest::Approx(0));
+  REQUIRE(zone.waiting.size() == 2);
+
   games::rachel::SpaLevelPlan plan;
   plan.goals.clients = 2;
   plan.goals.karma = 200;
@@ -213,6 +223,61 @@ TEST_CASE("rachel spa: config, busy station, service, win, failure, retry, stop"
   }
   CHECK(stopped == 1);
   CHECK(clocks == 2);
+}
+
+TEST_CASE("rachel spa: a client walks door, waiting spot, station, exit") {
+  games::rachel::SpaLevelPlan plan;
+  plan.goals.clients = 2;
+  plan.goals.karma = 500;
+  plan.daySeconds = 30;
+  plan.hasDoor = true;
+  plan.door = {0, 0};
+  plan.hasExit = true;
+  plan.exitPoint = {0, 100};
+  plan.waiting = {{80, 0}};
+  plan.clients.push_back({0, 20, {"R4"}});
+  plan.stations.push_back({"R4", 5, 1, 100});
+
+  std::vector<std::string> lines;
+  games::rachel::SpaSim sim(plan, [&](const std::string& line) { lines.push_back(line); });
+  sim.placeStation("R4", 80, 40);
+  sim.start();
+  sim.tick(0.25);
+  const std::vector<games::rachel::SpaSim::SpaWalker> mid = sim.walkers();
+  REQUIRE(mid.size() == 1);
+  CHECK(mid[0].walking);
+  CHECK(mid[0].x == doctest::Approx(40).epsilon(0.05));
+  sim.tick(1);
+  const std::vector<games::rachel::SpaSim::SpaWalker> waited = sim.walkers();
+  REQUIRE(waited.size() == 1);
+  CHECK_FALSE(waited[0].walking);
+  CHECK(waited[0].x == doctest::Approx(80));
+  CHECK(sim.press(80, 0));
+  CHECK(sim.press(80, 40));
+  const std::vector<games::rachel::SpaSim::SpaWalker> toStation = sim.walkers();
+  REQUIRE(toStation.size() == 1);
+  CHECK(toStation[0].walking);
+  sim.tick(0.1);
+  CHECK(sim.walkers()[0].y > 1);
+  sim.tick(1);
+  CHECK(sim.karma() == 100);
+  REQUIRE(sim.walkers().size() == 1);
+  CHECK(sim.walkers()[0].walking);
+  sim.tick(1);
+  CHECK(sim.walkers().empty());
+  CHECK(sim.end() == games::rachel::SpaEnd::None);
+
+  int fromDoor = 0, toStationLeg = 0, toExit = 0, ats = 0;
+  for (const std::string& line : lines) {
+    fromDoor += line.find("[rachel] walk client 0 from 0,0 to 80,0") != std::string::npos;
+    toStationLeg += line.find("[rachel] walk client 0 from 80,0 to 80,40") != std::string::npos;
+    toExit += line.find("[rachel] walk client 0 from 80,40 to 0,100") != std::string::npos;
+    ats += line.find("[rachel] walk client 0 at ") != std::string::npos;
+  }
+  CHECK(fromDoor == 1);
+  CHECK(toStationLeg == 1);
+  CHECK(toExit == 1);
+  CHECK(ats >= 2);
 }
 
 TEST_CASE("rachel cadi project: a UI cue, a service cue and a music bed, plus stops") {

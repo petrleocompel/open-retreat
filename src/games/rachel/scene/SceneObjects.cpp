@@ -78,6 +78,22 @@ const std::string& Scene::logoImage(const SceneObject& obj) const {
   return name.empty() ? l.normal : name;
 }
 
+bool Scene::drawFrame(gfx::Renderer& r, std::string_view frame, gfx::PointF pos, float alpha, bool hflip) const {
+  const AtlasImage* img = frame.empty() ? nullptr : atlas_.image(frame);
+  if (!img || img->w <= 0 || img->h <= 0 || alpha <= 0) return false;
+  const std::shared_ptr<gfx::Texture> tex = pageTexture(img->page);
+  if (!tex) return false;
+  const auto w = static_cast<float>(img->w), h = static_cast<float>(img->h);
+  const auto px = static_cast<float>(img->px), py = static_cast<float>(img->py);
+  // Flipping swaps the texels inside the destination, so the pivot pixel lands on the other side unless the
+  // rectangle is shifted to meet it.
+  const float left = hflip ? pos.x - (w - px) : pos.x - px;
+  const gfx::RectF src{static_cast<float>(img->x), static_cast<float>(img->y), w, h};
+  const gfx::RectF dst{left, pos.y - py, w, h};
+  r.drawTexture(*tex, src, dst, {1, 1, 1, alpha}, gfx::Blend::Normal, 0, {hflip ? w - px : px, py}, hflip, false);
+  return true;
+}
+
 void Scene::drawImage(gfx::Renderer& r, const SceneObject& obj, gfx::PointF pos, float alpha) const {
   const AtlasImage* img = obj.frame.empty() ? nullptr : atlas_.image(obj.frame);
   if (!img || img->w <= 0 || img->h <= 0) return;

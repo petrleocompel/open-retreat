@@ -109,6 +109,9 @@ class Scene {
 
   // ---- drawing ----
   void draw(gfx::Renderer& r, gfx::PointF origin, float alpha) const;
+  // Draws one atlas frame with its pivot on `pos` (already in the renderer's coordinates). False when the frame
+  // is not in this scene's atlas. `hflip` mirrors the art inside its rectangle and keeps the pivot on `pos`.
+  bool drawFrame(gfx::Renderer& r, std::string_view frame, gfx::PointF pos, float alpha, bool hflip = false) const;
 
   // Logs `line` once per scene.
   void warnOnce(const std::string& line);
