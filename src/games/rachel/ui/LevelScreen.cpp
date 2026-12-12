@@ -103,6 +103,14 @@ bool LevelScreen::open(const std::string& configXml, const std::string& location
     log("[rachel] level gui missing: " + plan_.guiPath);
   }
 
+  const std::string roomFile = nirvanaRoomRel(location, level);
+  if (std::optional<std::string> room = ctx_.fs.readText(roomFile)) {
+    plan_.nirvanaSeats = readNirvanaRoom(*room);
+    log("[rachel] nirvana_room file=" + roomFile + " seats=" + std::to_string(plan_.nirvanaSeats.size()));
+  } else {
+    log("[rachel] nirvana_room missing " + roomFile);
+  }
+
   sim_ = std::make_unique<SpaSim>(
       plan_, [this](const std::string& line) { log(line); },
       [this](const std::string& name) { playSound(name); });

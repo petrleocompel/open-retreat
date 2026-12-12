@@ -962,6 +962,144 @@ TEST_CASE("rachel spa: incorrect station, not_type, trauma and drinks change pat
   }
 }
 
+TEST_CASE("rachel spa: nirvana room xml, step modes and loss_nirvana") {
+  const char* room =
+      "<pos_cations>"
+      "<pos x=\"30\" y=\"35\" w=\"2\" h=\"2\" neighbors=\"1,2\"/>"
+      "<pos x=\"34\" y=\"33\" w=\"2\" h=\"2\" neighbors=\"0\"/>"
+      "</pos_cations>";
+  const std::vector<games::rachel::NirvanaSeat> seats = games::rachel::readNirvanaRoom(room);
+  REQUIRE(seats.size() == 2);
+  CHECK(seats[0].x == doctest::Approx(30));
+  CHECK(seats[0].y == doctest::Approx(35));
+  REQUIRE(seats[0].neighbors.size() == 2);
+  CHECK(seats[0].neighbors[0] == 1);
+  CHECK(seats[0].neighbors[1] == 2);
+  CHECK(seats[1].neighbors.size() == 1);
+  CHECK(games::rachel::nirvanaRoomRel("location00", "level00") == "configs/nirvana_rooms/location00level00.xml");
+
+  const char* xml =
+      "<configs><globals>"
+      "<nirvana_music client_count_medium=\"10\" client_long=\"20\"/>"
+      "<stations><station id=\"R4\" client_time=\"1\" intake_manna=\"10\"/></stations>"
+      "<clients><housewife><tips><negative loss_nirvana=\"-1\" not_station=\"-1\"/></tips></housewife></clients>"
+      "</globals><locations><location id=\"location00\">"
+      "<levels><level id=\"level00\"><day_time value=\"80\"/>"
+      "<clients>"
+      "<client type=\"housewife\" arrive_time=\"0\" station=\"R4\"><correct_station value=\"20\"/></client>"
+      "</clients>"
+      "<goals><client_nirvana value=\"3\"/><karma value=\"350\"/></goals>"
+      "</level></levels></location></locations></configs>";
+  const games::rachel::SpaLevelPlan parsed = games::rachel::readSpaLevel(xml, "location00", "level00");
+  REQUIRE(parsed.clients.size() == 1);
+  CHECK(parsed.clients[0].lossNirvana == -1);
+  CHECK(parsed.nirvanaMusicMedium == 10);
+  CHECK(parsed.nirvanaMusicLong == 20);
+
+  games::rachel::SpaLevelPlan plan;
+  plan.goals.clients = 3;
+  plan.goals.karma = 30;
+  plan.daySeconds = 100;
+  plan.musicFamily = "nirvana";
+  plan.musicRange1 = 25;
+  plan.musicRange2 = 50;
+  plan.nirvanaMusicMedium = 10;
+  plan.nirvanaMusicLong = 20;
+  for (int i = 0; i < 3; ++i) plan.clients.push_back({0, 20, {"R4"}, {}});
+  plan.stations.push_back({"R4", 5, 1, 10});
+  plan.waiting = {{10, 10}, {40, 10}, {70, 10}};
+  for (int i = 0; i < 10; ++i) plan.nirvanaSeats.push_back({static_cast<float>(i), 0, 2, 2, {}});
+
+  std::vector<std::string> lines, cues;
+  games::rachel::SpaSim sim(
+      plan, [&](const std::string& line) { lines.push_back(line); },
+      [&](const std::string& name) { cues.push_back(name); });
+  sim.placeStation("R4", 100, 100);
+  sim.start();
+  sim.syncMusic();
+  const float spots[3] = {10, 40, 70};
+  for (float spot : spots) {
+    sim.tick(0.05);
+    CHECK(sim.press(spot, 10));
+    CHECK(sim.press(100, 100));
+    sim.tick(1);
+  }
+  CHECK(sim.nirvana() == 3);
+  CHECK(sim.karma() == 30);
+  CHECK(sim.end() == games::rachel::SpaEnd::Win);
+  int steps = 0;
+  bool step1 = false, step4 = false, step7 = false, lost = false;
+  for (const std::string& line : lines) {
+    step1 = step1 || line.find("[rachel] nirvana_room step=1/7 seats=1/10 vector=1,4,7") != std::string::npos;
+    step4 = step4 || line.find("[rachel] nirvana_room step=4/7 seats=2/10 vector=1,4,7") != std::string::npos;
+    step7 = step7 || line.find("[rachel] nirvana_room step=7/7 seats=3/10 vector=1,4,7") != std::string::npos;
+    lost = lost || line.find("loss_nirvana") != std::string::npos;
+    steps += line.find("[rachel] nirvana_room step=") == 0;
+  }
+  CHECK(step1);
+  CHECK(step4);
+  CHECK(step7);
+  CHECK(steps == 3);
+  CHECK_FALSE(lost);
+  CHECK(std::find(cues.begin(), cues.end(), "nirvana_mode_1") != cues.end());
+  CHECK(std::find(cues.begin(), cues.end(), "nirvana_mode_2") != cues.end());
+  CHECK(std::find(cues.begin(), cues.end(), "nirvana_mode_3") != cues.end());
+  CHECK(std::find(cues.begin(), cues.end(), "nirvana_mode_4") != cues.end());
+  CHECK(std::find(cues.begin(), cues.end(), "nirvana_mode_7") != cues.end());
+  const auto mode4 = std::find(cues.begin(), cues.end(), "nirvana_mode_4");
+  const auto mode3 = std::find(cues.begin(), cues.end(), "nirvana_mode_3");
+  REQUIRE(mode3 != cues.end());
+  REQUIRE(mode4 != cues.end());
+  CHECK(mode3 < mode4);
+
+  games::rachel::SpaLevelPlan leave = parsed;
+  leave.waiting = {{10, 10}};
+  leave.goals.karma = 350;
+  lines.clear();
+  games::rachel::SpaSim unserved(leave, [&](const std::string& line) { lines.push_back(line); });
+  unserved.placeStation("R4", 100, 100);
+  unserved.start();
+  unserved.tick(20);
+  CHECK(unserved.nirvana() == 0);
+  CHECK(unserved.karma() == -1);
+  bool loss = false;
+  for (const std::string& line : lines) loss = loss || line.find("[rachel] loss_nirvana client 0 karma -1") != std::string::npos;
+  CHECK(loss);
+
+  games::rachel::SpaLevelPlan crowded;
+  crowded.goals.clients = 100;
+  crowded.goals.karma = 100000;
+  crowded.daySeconds = 100;
+  crowded.musicFamily = "nirvana";
+  crowded.musicRange1 = 25;
+  crowded.musicRange2 = 50;
+  crowded.nirvanaMusicMedium = 10;
+  crowded.nirvanaMusicLong = 20;
+  crowded.stations.push_back({"R4", 0, 1, 1});
+  crowded.waiting = {{10, 10}};
+  for (int i = 0; i < 11; ++i) crowded.clients.push_back({0, 30, {"R4"}, {}});
+  for (int i = 0; i < 40; ++i) crowded.nirvanaSeats.push_back({});
+  lines.clear();
+  cues.clear();
+  games::rachel::SpaSim band(
+      crowded, [&](const std::string& line) { lines.push_back(line); },
+      [&](const std::string& name) { cues.push_back(name); });
+  band.placeStation("R4", 100, 100);
+  band.start();
+  band.syncMusic();
+  for (int i = 0; i < 11; ++i) {
+    band.tick(0.05);
+    CHECK(band.press(10, 10));
+    CHECK(band.press(100, 100));
+    band.tick(1);
+  }
+  bool higher = false;
+  for (const std::string& line : lines)
+    higher = higher || line.find("[rachel] nirvana_room step=7/7 seats=11/40 vector=1,3,6,7") != std::string::npos;
+  CHECK(higher);
+  CHECK(band.nirvana() == 11);
+}
+
 TEST_CASE("rachel audio: tokyo_mode_3 and tropical_mode_3 alias to mode 2") {
   choco::audio::EventDef tokyo;
   tokyo.name = "tokyo_mode_2";

@@ -55,8 +55,20 @@ it is mode 3. Bamboo (`location00`) posts `nirvana_mode_N`. Tokyo, New Age, Asia
 `tokyo_mode_N`, `new_age_mode_N`, `indian_mode_N` and `roman_mode_N`. The line is
 `[rachel] music_range percent=<n> band=<0|1|2> <event>`.
 
+A finished client also takes a free seat in `configs/nirvana_rooms/<location><level>.xml` (`<pos x y w h neighbors>`).
+How full that room is picks a band of the twelve vectors baked into the EXE at `0x77fe44` (`1,4,7` through
+`2,3,5,6,7`). Counts at or under `nirvana_music` `client_count_medium` (10) use the first four, counts at or under
+`client_long` (20) use the next four, and a fuller room uses the last four. The EXE rolls one vector inside the
+band; this port uses the first of the band so a day does not depend on the RNG. The step is that vector's entry
+for the seat count (clamped to the vector), logged as
+`[rachel] nirvana_room step=N/7 seats=<filled>/<cap> vector=<list>`. `SpaSim::syncMusic` posts `nirvana_mode_N`
+only when N is above the `music_range` mode for the current nirvana percent, and a retry does not post a lower
+step. On Bamboo level 1 the room has 10 seats and the low vector is `1,4,7`, so three finished clients log steps
+1, 4 and 7 and the bed moves to `nirvana_mode_4` then `nirvana_mode_7` after the range has logged modes 1–3.
+An unserved leave applies the archetype `loss_nirvana` tip. The cushion sprites are not drawn.
+
 Bamboo uses the Nirvana arrangement rather than the EXE's location-0 trio, which is `tropical_mode_1..3`.
-`nirvana_mode_1` through `nirvana_mode_3` are in the bank, one stem each. `tokyo_mode_3` and
+`nirvana_mode_1` through `nirvana_mode_7` are in the bank, one stem each. `tokyo_mode_3` and
 `tropical_mode_3` are strings in the EXE and have no arrangement clip in this CAD. Posting either name
 plays that family's mode 2 and logs `[audio] tokyo_mode_3 alias tokyo_mode_2 (missing from CAD)` (the
 tropical line is the same shape). The table lookup for those two names stays empty; the alias is applied
@@ -70,8 +82,7 @@ These are silent or simplified. They are not reported as unknown events when the
   layer of this cue. Delays, envelopes, randomizers, repeaters, mutual exclusion and the VST plugins are not run.
 - `tokyo_mode_3` and `tropical_mode_3` have no clip of their own. A post aliases to mode 2 of the same
   family, as above. Nothing in this port invents a sample for them.
-- The nirvana room's own 7-step index (the EXE function that counts finished clients against a per-level vector
-  and posts `nirvana_mode_1` .. `nirvana_mode_7`) is not run. The spa's three `music_range` bands are.
+- Nirvana-room cushion sprites. The seat count, the step log and the mode cues above are run.
 - `stop_sfx` does not cut a one-shot that has already started. Looping SFX are tagged and do stop.
 - Headless runs do not decode music streams (`setSkipDecode`). The play and stop lines are still logged. One-shots
   are decoded. A windowed run uses the audio device when one opens.

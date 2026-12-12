@@ -13,8 +13,11 @@
 // always placed. A later level also places each named station it asks for, and the best-paying station of each
 // family it asks for, on a free platform, so that level's own goals can be met. A client is drawn walking from the
 // door to a waiting spot, then to the station, then to the exit. The click still lands on the waiting spot, and
-// service time starts when the client is assigned, so a correct seat keeps the M4 timings. The nirvana room, workers,
-// the drink bar, trauma sprites and the CPP_* scene verbs are not simulated.
+// service time starts when the client is assigned, so a correct seat keeps the M4 timings. A finished client takes a
+// free seat from configs/nirvana_rooms/<location><level>.xml. Occupancy picks one of the EXE's twelve mode vectors
+// (this port uses the first vector of that band) and posts nirvana_mode_N when the step is above the music_range
+// mode. An unserved leave applies the archetype's loss_nirvana tip. Room sprites, workers, the drink bar, trauma
+// sprites and the CPP_* scene verbs are not simulated.
 
 #include <functional>
 #include <optional>
@@ -49,6 +52,7 @@ struct SpaClient {
   int hardTrauma[3] = {0, 0, 0};
   int notStationKarma = 0;    // archetype tips/negative not_station
   int notTypeKarma = 0;       // not_type_station
+  int lossNirvana = 0;        // loss_nirvana, karma when the client leaves unserved
   int smallTraumaKarma = 0;   // small_trauma
   int bigTraumaKarma = 0;     // big_trauma
   double waitTrauma = 0;      // archetype wait_trauma, a cap on the easy-trauma wait
@@ -57,6 +61,15 @@ struct SpaClient {
   int drinkTip = 0;           // archetype positive water tip
   int drinkBonusPct = 0;      // globals drink_bonus bonus0, percent of the station award
   double drinkExtra = 0;      // archetype drink1, extra service seconds
+};
+
+// One cushion in the nirvana room. `neighbors` are indexes into the same list.
+struct NirvanaSeat {
+  float x = 0;
+  float y = 0;
+  float w = 0;
+  float h = 0;
+  std::vector<int> neighbors;
 };
 
 struct SpaLevelPlan {
@@ -79,6 +92,11 @@ struct SpaLevelPlan {
   int musicRange2 = 50;
   // Cue family for those three modes (`nirvana` → nirvana_mode_1). Empty skips the range cues.
   std::string musicFamily;
+  // <nirvana_music client_count_medium client_long>. Seat counts above these pick a higher mode vector.
+  int nirvanaMusicMedium = 10;
+  int nirvanaMusicLong = 20;
+  // Seats from configs/nirvana_rooms/<location><level>.xml. Empty means the room path is off.
+  std::vector<NirvanaSeat> nirvanaSeats;
 };
 
 // Door, exit and waiting points from a zone file. A missing tag leaves that point unset.
@@ -94,6 +112,12 @@ ZoneLayout readZoneLayout(std::string_view zoneXml);
 
 // locationId / levelId are "location00" / "level00". Waiting points stay empty; the zone file is named only.
 SpaLevelPlan readSpaLevel(std::string_view xml, std::string_view locationId, std::string_view levelId);
+
+// "configs/nirvana_rooms/location00level00.xml"
+std::string nirvanaRoomRel(std::string_view locationId, std::string_view levelId);
+
+// <pos_cations><pos x y w h neighbors="i,j">. An unreadable file is an empty room.
+std::vector<NirvanaSeat> readNirvanaRoom(std::string_view xml);
 
 // <waiting pos="x,y, x,y, ..."> pairs. Unreadable numbers are skipped.
 std::vector<gfx::PointF> readWaitingPoints(std::string_view zoneXml);
@@ -134,7 +158,8 @@ std::optional<SpaSnapshot> readSpaSnapshot(std::string_view text);
 class SpaSim {
  public:
   // `cue` receives a SoundEvent name when a client is seated (`client_place`) or finishes (`client_finish`),
-  // and a `*_mode_N` name when the nirvana count enters a higher music_range band.
+  // and a `*_mode_N` name when the nirvana count enters a higher music_range band. A finished client who
+  // takes a nirvana-room seat can also post nirvana_mode_4 .. nirvana_mode_7 when that step is higher.
   SpaSim(SpaLevelPlan plan, std::function<void(const std::string&)> log,
          std::function<void(const std::string&)> cue = {});
 
@@ -230,6 +255,10 @@ class SpaSim {
   bool nearestStation(float x, float y, int& index) const;
   void tryAssign(int client, int station);
   void applyTrauma(std::size_t client);
+  void applyLossNirvana(std::size_t client);
+  void enterNirvanaRoom(std::size_t client);
+  void postRoomMode(int rangeMode);
+  void rebuildNirvanaRoom();
   void armPatience();
   static const char* phaseName(Phase phase);
 
@@ -250,6 +279,9 @@ class SpaSim {
   int hudKarma_ = -1;
   int hudNirvana_ = -1;
   int musicBand_ = -1;  // last posted music_range band, or -1 before the first
+  int roomSeated_ = 0;      // finished clients sitting in the nirvana room
+  int roomMode_ = 0;        // mode the current occupancy maps to, or 0 when the room is empty
+  int roomPostedMode_ = 0;  // highest nirvana_mode_N the room has posted; retry does not play a lower one
 };
 
 }  // namespace choco::games::rachel

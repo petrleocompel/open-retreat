@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <set>
@@ -219,6 +220,7 @@ SpaLevelPlan readSpaLevel(std::string_view xml, std::string_view locationId, std
   if (!doc.parse(xml)) return out;
 
   struct Archetype {
+    int lossNirvana = 0;
     int notStation = 0;
     int notTypeStation = 0;
     int smallTrauma = 0;
@@ -237,6 +239,12 @@ SpaLevelPlan readSpaLevel(std::string_view xml, std::string_view locationId, std
       if (!music.attribute("music_range_1").empty()) out.musicRange1 = music.attribute("music_range_1").as_int(out.musicRange1);
       if (!music.attribute("music_range_2").empty()) out.musicRange2 = music.attribute("music_range_2").as_int(out.musicRange2);
     }
+    const pugi::xml_node nir = childNamed(globals, "nirvana_music");
+    if (nir) {
+      if (!nir.attribute("client_count_medium").empty())
+        out.nirvanaMusicMedium = nir.attribute("client_count_medium").as_int(out.nirvanaMusicMedium);
+      if (!nir.attribute("client_long").empty()) out.nirvanaMusicLong = nir.attribute("client_long").as_int(out.nirvanaMusicLong);
+    }
     const pugi::xml_node bonus = childNamed(globals, "drink_bonus");
     if (bonus && !bonus.attribute("bonus0").empty()) drinkBonus0 = bonus.attribute("bonus0").as_int(drinkBonus0);
     for (pugi::xml_node kind = childNamed(globals, "clients").first_child(); kind; kind = kind.next_sibling()) {
@@ -247,6 +255,7 @@ SpaLevelPlan readSpaLevel(std::string_view xml, std::string_view locationId, std
       a.waitHardTrauma = kind.attribute("wait_hard_trauma").as_double(0);
       const pugi::xml_node tips = kind.child("tips");
       const pugi::xml_node neg = tips.child("negative");
+      a.lossNirvana = attrInt(neg, "loss_nirvana", 0);
       a.notStation = attrInt(neg, "not_station", 0);
       a.notTypeStation = attrInt(neg, "not_type_station", 0);
       a.smallTrauma = attrInt(neg, "small_trauma", 0);
@@ -292,6 +301,7 @@ SpaLevelPlan readSpaLevel(std::string_view xml, std::string_view locationId, std
         if (kind.empty()) kind = client.attribute("preferred").value();
         if (const auto arch = archetypes.find(kind); arch != archetypes.end()) {
           const Archetype& a = arch->second;
+          c.lossNirvana = a.lossNirvana;
           c.notStationKarma = a.notStation;
           c.notTypeKarma = a.notTypeStation;
           c.smallTraumaKarma = a.smallTrauma;
@@ -352,6 +362,52 @@ ZoneLayout readZoneLayout(std::string_view zoneXml) {
 
 std::vector<gfx::PointF> readWaitingPoints(std::string_view zoneXml) { return readZoneLayout(zoneXml).waiting; }
 
+std::string nirvanaRoomRel(std::string_view locationId, std::string_view levelId) {
+  return "configs/nirvana_rooms/" + std::string(locationId) + std::string(levelId) + ".xml";
+}
+
+namespace {
+
+std::vector<int> readNeighborIds(std::string_view text) {
+  std::vector<int> out;
+  std::string cur;
+  const auto flush = [&] {
+    if (cur.empty()) return;
+    char* end = nullptr;
+    const long value = std::strtol(cur.c_str(), &end, 10);
+    if (end != cur.c_str()) out.push_back(static_cast<int>(value));
+    cur.clear();
+  };
+  for (char c : text) {
+    if (c == ',' || c == ' ' || c == '\t') flush();
+    else cur.push_back(c);
+  }
+  flush();
+  return out;
+}
+
+}  // namespace
+
+std::vector<NirvanaSeat> readNirvanaRoom(std::string_view xml) {
+  std::vector<NirvanaSeat> out;
+  assets::Xml doc;
+  if (!doc.parse(xml)) return out;
+  const auto walk = [&](auto& self, const pugi::xml_node& n) -> void {
+    if (std::strcmp(n.name(), "pos") == 0) {
+      NirvanaSeat seat;
+      seat.x = n.attribute("x").as_float(0);
+      seat.y = n.attribute("y").as_float(0);
+      seat.w = n.attribute("w").as_float(0);
+      seat.h = n.attribute("h").as_float(0);
+      seat.neighbors = readNeighborIds(n.attribute("neighbors").value());
+      out.push_back(std::move(seat));
+    }
+    for (pugi::xml_node c = n.first_child(); c; c = c.next_sibling()) self(self, c);
+  };
+  walk(walk, doc.root());
+  return out;
+}
+
 SpaSim::SpaSim(SpaLevelPlan plan, std::function<void(const std::string&)> log, std::function<void(const std::string&)> cue)
     : plan_(std::move(plan)), log_(std::move(log)), cue_(std::move(cue)), runs_(plan_.clients.size()),
       occupant_(plan_.stations.size(), -1) {
@@ -371,20 +427,111 @@ void SpaSim::cue(const std::string& name) {
   if (cue_) cue_(name);
 }
 
-void SpaSim::syncMusic() {
-  if (plan_.musicFamily.empty() || plan_.goals.clients <= 0 || !playing_ || stopped_ || end_ != SpaEnd::None) return;
-  // The EXE truncates (nirvana / client goal) * 100. Below music_range_1 is mode 1, then mode 2, then mode 3.
-  const int percent = static_cast<int>(static_cast<double>(nirvana_) * 100.0 / static_cast<double>(plan_.goals.clients));
+namespace {
+
+// The twelve vectors the EXE copies from the literals at 0x77fe44 into TLevelNirvanaRoom.
+// Seat count ≤ client_count_medium uses indexes 0–3, ≤ client_long uses 4–7, and above that 8–11.
+// The EXE rolls one of the four in the band. This port keeps the first, so a day is reproducible.
+struct RoomModes {
+  const int* modes = nullptr;
+  int count = 0;
+};
+
+RoomModes nirvanaRoomModes(int seated, int medium, int longCount) {
+  static const int kVec[12][7] = {
+      {1, 4, 7}, {2, 5, 7}, {3, 6, 7}, {2, 6, 7}, {1, 3, 6, 7},    {2, 4, 5, 7},
+      {3, 4, 6, 7}, {1, 3, 5, 7}, {1, 3, 4, 5, 7}, {1, 2, 5, 6, 7}, {2, 4, 5, 6, 7}, {2, 3, 5, 6, 7},
+  };
+  static const int kLen[12] = {3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5};
   int band = 0;
-  if (percent >= plan_.musicRange2) band = 2;
-  else if (percent >= plan_.musicRange1) band = 1;
-  if (band <= musicBand_) return;
-  musicBand_ = band;
-  const std::string event = plan_.musicFamily + "_mode_" + std::to_string(band + 1);
+  if (seated > longCount) band = 8;
+  else if (seated > medium) band = 4;
+  return {kVec[band], kLen[band]};
+}
+
+std::string joinModes(const RoomModes& vec) {
+  std::string out;
+  for (int i = 0; i < vec.count; ++i) {
+    if (!out.empty()) out += ",";
+    out += std::to_string(vec.modes[i]);
+  }
+  return out;
+}
+
+int modeAt(const RoomModes& vec, int seated) {
+  if (vec.count <= 0 || seated <= 0) return 0;
+  const int index = std::min(seated, vec.count) - 1;
+  return vec.modes[index];
+}
+
+}  // namespace
+
+void SpaSim::syncMusic() {
+  if (!playing_ || stopped_ || end_ != SpaEnd::None) return;
+  int rangeMode = 1;
+  if (!plan_.musicFamily.empty() && plan_.goals.clients > 0) {
+    // The EXE truncates (nirvana / client goal) * 100. Below music_range_1 is mode 1, then mode 2, then mode 3.
+    const int percent = static_cast<int>(static_cast<double>(nirvana_) * 100.0 / static_cast<double>(plan_.goals.clients));
+    int band = 0;
+    if (percent >= plan_.musicRange2) band = 2;
+    else if (percent >= plan_.musicRange1) band = 1;
+    rangeMode = band + 1;
+    if (band > musicBand_) {
+      musicBand_ = band;
+      const std::string event = plan_.musicFamily + "_mode_" + std::to_string(rangeMode);
+      char buf[160];
+      std::snprintf(buf, sizeof buf, "[rachel] music_range percent=%d band=%d %s", percent, band, event.c_str());
+      note(buf);
+      cue(event);
+    }
+  }
+  // The room posts after the range cue, and only when its step is a higher nirvana mode.
+  postRoomMode(rangeMode);
+}
+
+void SpaSim::postRoomMode(int rangeMode) {
+  if (roomMode_ <= rangeMode || roomMode_ <= roomPostedMode_) return;
+  roomPostedMode_ = roomMode_;
+  cue("nirvana_mode_" + std::to_string(roomMode_));
+}
+
+void SpaSim::enterNirvanaRoom(std::size_t client) {
+  if (plan_.nirvanaSeats.empty()) return;
+  if (roomSeated_ >= static_cast<int>(plan_.nirvanaSeats.size())) {
+    note("[rachel] nirvana_room full client " + std::to_string(client));
+    return;
+  }
+  ++roomSeated_;
+  const RoomModes vec = nirvanaRoomModes(roomSeated_, plan_.nirvanaMusicMedium, plan_.nirvanaMusicLong);
+  roomMode_ = modeAt(vec, roomSeated_);
+  const std::string listed = joinModes(vec);
   char buf[160];
-  std::snprintf(buf, sizeof buf, "[rachel] music_range percent=%d band=%d %s", percent, band, event.c_str());
+  std::snprintf(buf, sizeof buf, "[rachel] nirvana_room step=%d/7 seats=%d/%zu vector=%s", roomMode_, roomSeated_,
+                plan_.nirvanaSeats.size(), listed.c_str());
   note(buf);
-  cue(event);
+}
+
+void SpaSim::applyLossNirvana(std::size_t client) {
+  if (client >= plan_.clients.size()) return;
+  const int delta = plan_.clients[client].lossNirvana;
+  if (delta == 0) return;
+  karma_ += delta;
+  note("[rachel] loss_nirvana client " + std::to_string(client) + " karma " + std::to_string(delta));
+  hud();
+}
+
+void SpaSim::rebuildNirvanaRoom() {
+  roomSeated_ = 0;
+  if (!plan_.nirvanaSeats.empty()) {
+    for (const ClientRun& r : runs_)
+      if (r.phase == Phase::Departed && roomSeated_ < static_cast<int>(plan_.nirvanaSeats.size())) ++roomSeated_;
+  }
+  if (roomSeated_ <= 0) {
+    roomMode_ = 0;
+    return;
+  }
+  const RoomModes vec = nirvanaRoomModes(roomSeated_, plan_.nirvanaMusicMedium, plan_.nirvanaMusicLong);
+  roomMode_ = modeAt(vec, roomSeated_);
 }
 
 void SpaSim::placeStation(const std::string& type, float x, float y) {
@@ -441,6 +588,8 @@ void SpaSim::retry() {
   selected_ = -1;
   karma_ = 0;
   nirvana_ = 0;
+  roomSeated_ = 0;
+  roomMode_ = 0;
   time_ = 0;
   end_ = SpaEnd::None;
   endFresh_ = false;
@@ -583,6 +732,7 @@ void SpaSim::arriveAndWait() {
     if (r.phase == Phase::Waiting && time_ + 0.001 >= c.arrive + r.patience) {
       r.phase = Phase::Left;
       if (selected_ == static_cast<int>(i)) selected_ = -1;
+      applyLossNirvana(i);
       note("[rachel] leave client " + std::to_string(i) + " unserved");
       departWalk(i);
     }
@@ -605,6 +755,7 @@ void SpaSim::serve(double dt) {
                   r.award, karma_, nirvana_, plan_.goals.clients);
     note(buf);
     cue("client_finish");
+    enterNirvanaRoom(i);
     syncMusic();
     departWalk(i);
     hud();
@@ -693,6 +844,7 @@ void SpaSim::tryAssign(int client, int station) {
       if (r.patience <= 0.05) {
         r.phase = Phase::Left;
         if (selected_ == client) selected_ = -1;
+        applyLossNirvana(static_cast<std::size_t>(client));
         note("[rachel] leave client " + std::to_string(client) + " unserved");
         departWalk(static_cast<std::size_t>(client));
       }
@@ -971,6 +1123,7 @@ bool SpaSim::restore(const SpaSnapshot& snap) {
   endFresh_ = false;
   hudKarma_ = -1;
   hudNirvana_ = -1;
+  rebuildNirvanaRoom();
   char buf[160];
   std::snprintf(buf, sizeof buf, "[rachel] restore clients=%zu karma=%d nirvana=%d t=%.1f", runs_.size(), karma_, nirvana_,
                 time_);
