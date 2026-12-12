@@ -177,8 +177,8 @@ void GameController::endingComic(int, int) {
   replace(comics_, std::move(next));
 }
 
-// 0x476690 (and 0x4767a0, back from a level): the original also reloads the user's saved game (M5) before refreshing
-// which locations are open.
+// 0x476690 (and 0x4767a0, back from a level). Progress is the current user's prefs (last_location, level flags),
+// already on disk; the map reads them here.
 void GameController::toMap(int, int) {
   if (spa_) {
     spa_->stop();
@@ -209,9 +209,49 @@ void GameController::finalScreen(int, int) {
   swapTo(sceneScreen(final_, "CFinalScreen", "scenes/final_screen/final_screen.sxm"));
 }
 
-// A fresh profile can start Bamboo Island's first level only. Later levels and the other retreats stay locked until a
-// level is finished (M4 writes that progress).
-bool GameController::levelOpen(int location, int level) const { return location == 0 && level == 0; }
+bool GameController::putPref(const std::string& key, const std::string& value) {
+  sdk::UserStore* users = ctx_.users.get();
+  if (!users || users->current() < 0) return false;
+  if (!users->setPref(key, value)) {
+    ctx_.log.write("[rachel] could not save " + key);
+    return false;
+  }
+  ctx_.gameStateTouched = true;
+  return true;
+}
+
+// The Continue target. Written when a level actually starts, so a quit mid-level comes back here. endornot stays 0
+// until the campaign ending (FUN_00478e40 writes 2); this slice never finishes the game.
+void GameController::saveContinue() {
+  const int loc = numberAfter(location_, 9), lvl = numberAfter(level_, 6);
+  char a[16], b[16];
+  std::snprintf(a, sizeof a, "%d", loc);
+  std::snprintf(b, sizeof b, "%d", lvl);
+  if (!putPref("last_location", a) || !putPref("last_level", b)) {
+    ctx_.log.write("[rachel] save skipped: no current user");
+    return;
+  }
+  if (sdk::UserStore* users = ctx_.users.get())
+    if (users->pref("endornot").empty()) putPref("endornot", "0");
+  if (!location_.empty()) putPref(location_ + "_is_played", "1");
+  ctx_.log.write("[rachel] save last_location=" + std::string(a) + " last_level=" + std::string(b));
+}
+
+bool GameController::levelDone(int location, int level) const {
+  sdk::UserStore* users = ctx_.users.get();
+  if (!users) return false;
+  char key[40];
+  std::snprintf(key, sizeof key, "location0%dlevel0%d", location, level);
+  return std::atoi(users->pref(key, "0").c_str()) != 0;
+}
+
+// A fresh profile can start Bamboo Island's first level only. Winning a level opens the next one in that retreat.
+// The next retreat opens only after level 9 of the previous one (the original's event 0x14 is that boundary).
+bool GameController::levelOpen(int location, int level) const {
+  if (location == 0 && level == 0) return true;
+  if (level > 0) return levelDone(location, level - 1);
+  return location > 0 && levelDone(location - 1, 9);
+}
 
 LevelGoals GameController::goalsOf(int location, int level) {
   if (!configRead_) {
@@ -229,23 +269,41 @@ void GameController::refreshMap() {
   Scene* scene = map_ ? map_->scene() : nullptr;
   if (!scene) return;
   if (auto* paper = scene->find("newspaper")) paper->visible = false;
-  if (auto* button = scene->find("play_button")) scene->setState(*button, "disabled");
-  std::string locked;
+  int savedLoc = -1, savedLvl = -1;
+  std::string user = "(none)";
+  if (sdk::UserStore* users = ctx_.users.get()) {
+    if (users->current() >= 0) user = users->currentName();
+    savedLoc = std::atoi(users->pref("last_location", "-1").c_str());
+    savedLvl = std::atoi(users->pref("last_level", "-1").c_str());
+  }
+  const bool cont = savedLoc >= 0 && savedLvl >= 0 && levelOpen(savedLoc, savedLvl);
+  if (scene->find("play_button")) scene->setState("play_button", cont ? "normal" : "disabled");
+  std::string locked, open;
   for (int loc = 0; loc < 5; ++loc) {
     char place[32];
     std::snprintf(place, sizeof place, "location0%d", loc);
-    if (scene->find(place)) scene->setState(place, loc == 0 ? "current" : "disabled");
+    const bool placeOpen = levelOpen(loc, 0);
+    if (scene->find(place)) scene->setState(place, placeOpen ? "current" : "disabled");
     for (int lvl = 0; lvl < 10; ++lvl) {
       char id[40];
       std::snprintf(id, sizeof id, "location0%dlevel0%d", loc, lvl);
-      if (!scene->find(id)) continue;
-      scene->setState(id, levelOpen(loc, lvl) ? "current" : "disabled");
-      if (!levelOpen(loc, lvl) && lvl == 0) locked += std::string(locked.empty() ? "" : " ") + place;
+      const bool isOpen = levelOpen(loc, lvl);
+      if (scene->find(id)) scene->setState(id, isOpen ? "current" : "disabled");
+      if (isOpen) open += std::string(open.empty() ? "" : " ") + id;
+      if (!isOpen && lvl == 0) locked += std::string(locked.empty() ? "" : " ") + place;
     }
   }
   const LevelGoals bamboo = goalsOf(0, 0);
   ctx_.log.write("[rachel] map " + (bamboo.place.empty() ? std::string("location00") : bamboo.place) + " open; locked " +
                  locked);
+  ctx_.log.write("[rachel] levels open " + open);
+  if (cont) {
+    char id[40];
+    std::snprintf(id, sizeof id, "location0%d level0%d", savedLoc, savedLvl);
+    ctx_.log.write("[rachel] user " + user + " continue " + id);
+  } else {
+    ctx_.log.write("[rachel] user " + user + " continue none");
+  }
 }
 
 // OnLevelDown (0x4c8620). The original always posts 0xb when the dot has a parent; locked dots are not hit-testable.
@@ -273,10 +331,14 @@ void GameController::onLevelDown(const std::string& id) {
 
 // OnContinueButtonDown (0x4c7040): continue at the saved location and level, then the same path as a level dot.
 void GameController::onContinue() {
-  int loc = 0, lvl = 0;
+  int loc = -1, lvl = -1;
   if (sdk::UserStore* users = ctx_.users.get()) {
-    loc = std::atoi(users->pref("last_location", "0").c_str());
-    lvl = std::atoi(users->pref("last_level", "0").c_str());
+    loc = std::atoi(users->pref("last_location", "-1").c_str());
+    lvl = std::atoi(users->pref("last_level", "-1").c_str());
+  }
+  if (loc < 0 || lvl < 0 || !levelOpen(loc, lvl)) {
+    ctx_.log.write("[rachel] continue ignored");
+    return;
   }
   char id[40];
   std::snprintf(id, sizeof id, "location0%dlevel0%d", loc, lvl);
@@ -336,6 +398,7 @@ void GameController::onStartLevel() {
   handedOff_ = true;
   ctx_.log.write("[rachel] handoff " + location_ + " " + level_);
   beginSpa();
+  if (spa_) saveContinue();
 }
 
 void GameController::beginSpa() {
@@ -357,8 +420,18 @@ void GameController::onRetry() {
 }
 
 void GameController::onWin() {
-  if (state_ == 7) postEvent(4);
-  else ctx_.log.write("[rachel] Win ignored");
+  if (state_ != 7) {
+    ctx_.log.write("[rachel] Win ignored");
+    return;
+  }
+  const int karma = spa_ ? spa_->karma() : 0;
+  const std::string flag = location_ + level_;
+  putPref(flag, "1");
+  putPref("last_score", std::to_string(karma));
+  if (sdk::UserStore* users = ctx_.users.get()) users->logScore(static_cast<double>(karma), flag, "");
+  ctx_.log.write("[rachel] hiscore offline " + std::to_string(karma) + " " + flag);
+  ctx_.log.write("[rachel] saved " + flag);
+  postEvent(4);
 }
 
 void GameController::onExitLevel() {

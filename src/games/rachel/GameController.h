@@ -56,6 +56,7 @@ class GameController {
   // OnStartLevel: the pre-level dialog's start button. Hands the selection off once and starts the spa.
   void onStartLevel();
   // The result dialogs: retry resets the spa; Win and OnExit return to the map, which stops the clock.
+  // Win writes the level flag, the offline hiscore and leaves Continue on this level.
   void onRetry();
   void onWin();
   void onExitLevel();
@@ -92,7 +93,13 @@ class GameController {
   void refreshMap();
   void openPreLevel();
   void beginSpa();
+  // Bamboo Island level 1 is always open. A later level opens when the previous one is won. The next retreat
+  // opens when the previous retreat's last level (index 9) is won. That last step is not reached by winning level 1.
   bool levelOpen(int location, int level) const;
+  bool levelDone(int location, int level) const;
+  // last_location / last_level / endornot / <location>_is_played, under the current user's prefs.
+  void saveContinue();
+  bool putPref(const std::string& key, const std::string& value);
   // configs/config.xml, read once. Goals of location0N / level0M.
   LevelGoals goalsOf(int location, int level);
 

@@ -25,6 +25,20 @@ Scene* RachelWorld::scene(int id) const {
   return it == scenes_.end() ? nullptr : it->second;
 }
 
+void RachelWorld::setObjectState(const std::string& id, const std::string& state) {
+  Scene* fallback = nullptr;
+  for (const auto& entry : scenes_) {
+    Scene* scene = entry.second;
+    if (!scene || !scene->find(id)) continue;
+    if (scene->path().find("lua_windows") != std::string::npos) {
+      scene->setState(id, state);
+      return;
+    }
+    if (!fallback) fallback = scene;
+  }
+  if (fallback) fallback->setState(id, state);
+}
+
 RachelWorld* worldOf(script::ScriptContext& ctx) { return dynamic_cast<RachelWorld*>(ctx.gameState.get()); }
 
 }  // namespace choco::games::rachel

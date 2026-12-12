@@ -1,19 +1,26 @@
 #include "games/rachel/RachelModule.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <iterator>
 #include <memory>
 #include <system_error>
+#include <vector>
 
 #include "assets/AssetFS.h"
+#include "audio/Prefs.h"
 #include "games/rachel/RachelWorld.h"
 #include "games/rachel/ui/GameWindow.h"
 #include "games/rachel/ui/MainMenuScreen.h"
 #include "games/rachel/ui/MutantButton.h"
 #include "platform/PathUtil.h"
+#include "sdk/Users.h"
+#include "script/AudioBridge.h"
 #include "script/Loaders.h"
 #include "script/ScriptHost.h"
 #include "script/Stubs.h"
+#include "ui/VolumeSliders.h"
+#include "ui/widgets/InputWidgets.h"
 
 namespace choco::games::rachel {
 namespace {
@@ -109,6 +116,126 @@ void ignore(ScriptContext&) {}
 
 bool sameText(ScriptContext&, const std::string& a, const std::string& b) { return a == b; }
 
+void queueLua(ScriptContext& ctx, const std::string& code) {
+  if (ctx.host) ctx.host->runString(code);
+}
+
+void optionsButton(ScriptContext& ctx) {
+  std::string sound = "750", music = "750";
+  if (ctx.users) {
+    sound = ctx.users->pref("soundlevel", "750");
+    music = ctx.users->pref("musiclevel", "750");
+  }
+  ctx.log.write("[rachel] options sound=" + sound + " music=" + music);
+  queueLua(ctx, "table.insert(gCommandQueue, function() DoModal('scripts/options.lua') end)");
+}
+
+void choosePlayer(ScriptContext& ctx) {
+  ctx.log.write("[rachel] choose player");
+  queueLua(ctx, "table.insert(gCommandQueue, function() DoModal('scripts/chooseplayer.lua') end)");
+}
+
+void exitButton(ScriptContext& ctx) {
+  ctx.log.write("[rachel] quit ask");
+  queueLua(ctx, "table.insert(gCommandQueue, assert(loadfile('scripts/quitverify.lua')))");
+}
+
+// chooseplayer.lua's user_list. Rows are click targets; the OK button reads the selected index.
+class UserListWindow : public ui::Window {
+ public:
+  explicit UserListWindow(ui::WindowManager& wm) : ui::Window(wm) {}
+  std::string_view typeName() const override { return "ListBox"; }
+  void add(std::string text) { items_.push_back(std::move(text)); }
+  void clear() {
+    items_.clear();
+    selected_ = 0;
+  }
+  void erase(int index) {
+    if (index < 0 || index >= static_cast<int>(items_.size())) return;
+    items_.erase(items_.begin() + index);
+    if (selected_ >= static_cast<int>(items_.size())) selected_ = std::max(0, static_cast<int>(items_.size()) - 1);
+  }
+  int selected() const { return selected_; }
+  void select(int index) {
+    if (items_.empty()) {
+      selected_ = 0;
+      return;
+    }
+    selected_ = std::max(0, std::min(index, static_cast<int>(items_.size()) - 1));
+  }
+  bool onMouseDown(int, int y) override {
+    if (items_.empty()) return true;
+    const int row = y / kRow;
+    if (row >= 0 && row < static_cast<int>(items_.size())) {
+      selected_ = row;
+      manager().log("[rachel] user list select " + std::to_string(selected_) + " " + items_[static_cast<std::size_t>(selected_)]);
+    }
+    return true;
+  }
+  std::string detail() const override {
+    std::string s = " items=" + std::to_string(items_.size()) + " selected=" + std::to_string(selected_);
+    if (selected_ >= 0 && selected_ < static_cast<int>(items_.size()))
+      s += " \"" + items_[static_cast<std::size_t>(selected_)] + "\"";
+    return s;
+  }
+
+ private:
+  static constexpr int kRow = 32;
+  std::vector<std::string> items_;
+  int selected_ = 0;
+};
+
+UserListWindow* userList(ScriptContext& ctx, const std::string& name) {
+  return dynamic_cast<UserListWindow*>(ctx.wm.findInChain(name));
+}
+
+void addItem(ScriptContext& ctx, std::string name, std::string text) {
+  if (UserListWindow* list = userList(ctx, name)) list->add(std::move(text));
+  else ctx.log.write("[rachel] AddItem: no list '" + name + "'");
+}
+
+void deleteItem(ScriptContext& ctx, std::string name, int index) {
+  UserListWindow* list = userList(ctx, name);
+  if (!list) {
+    ctx.log.write("[rachel] DeleteItem: no list '" + name + "'");
+    return;
+  }
+  if (index < 0) list->clear();
+  else list->erase(index);
+}
+
+double selectedItem(ScriptContext& ctx, std::string name) {
+  if (UserListWindow* list = userList(ctx, name)) return list->selected();
+  ctx.log.write("[rachel] GetSelectedItem: no list '" + name + "'");
+  return 0;
+}
+
+void setSelectedItem(ScriptContext& ctx, std::string name, int index) {
+  if (UserListWindow* list = userList(ctx, name)) list->select(index);
+  else ctx.log.write("[rachel] SetSelectedItem: no list '" + name + "'");
+}
+
+void setStateToScene(ScriptContext& ctx, std::string object, std::string state) {
+  if (RachelWorld* world = worldOf(ctx)) world->setObjectState(object, state);
+}
+
+// Options OK calls SaveVolumes. The sliders already apply live through the engine volume hook; this stores them
+// for the current user and marks the profile dirty so a confirmed exit flushes.
+void saveVolumes(ScriptContext& ctx) {
+  if (ctx.users)
+    for (const ui::VolumeSlider& row : ui::kVolumeSliders)
+      if (auto* slider = dynamic_cast<ui::SliderWindow*>(ctx.wm.findInChain(row.name)))
+        ctx.users->setPref(row.pref, std::to_string(audio::perMilleFromLevel(slider->value())));
+  applyAudioPrefs(ctx);
+  ctx.gameStateTouched = true;
+  std::string sound = "750", music = "750";
+  if (ctx.users) {
+    sound = ctx.users->pref("soundlevel", "750");
+    music = ctx.users->pref("musiclevel", "750");
+  }
+  ctx.log.write("[rachel] volumes sound=" + sound + " music=" + music);
+}
+
 void skipComics(ScriptContext& ctx) {
   if (auto* game = controller(ctx)) game->onSkipComics();
 }
@@ -123,6 +250,9 @@ end
 SetWindowVisible = EnableWindow
 function DisabledButton(name, disabled)
   EnableWindow(name, not disabled)
+end
+function RachelNotQuitting()
+  return false
 end
 function OnCheckPlayer()
   table.insert(gCommandQueue, function()
@@ -146,10 +276,10 @@ class RachelModule : public script::GameModule {
     static const script::GameProfile p{
         .id = "rachel",
         .userDirName = "RachelsRetreat",
-        .closeGlobal = "",
-        .closeRequest = "",
-        .quitDialog = "",
-        .exitSave = "",
+        .closeGlobal = "RachelNotQuitting",
+        .closeRequest = "table.insert(gCommandQueue, assert(loadfile('scripts/quitverify.lua')))",
+        .quitDialog = "scripts/yesno_for_quit.lua",
+        .exitSave = "DebugOut('[rachel] prefs flushed')",
         .windowTitle = "Rachel's Retreat",
         .versionFromTitle = false,
         .pauseDialogOnFocusLoss = false,
@@ -213,6 +343,15 @@ class RachelModule : public script::GameModule {
     script::bind<exitLevel>(L, ctx, "OnToMap");
     script::bind<exitLevel>(L, ctx, "ReturnToMap");
     script::bind<sameText>(L, ctx, "isEqual");
+    script::bind<optionsButton>(L, ctx, "OnOptionsButtonDown");
+    script::bind<choosePlayer>(L, ctx, "OnChosePlayer");
+    script::bind<exitButton>(L, ctx, "OnExitButtonDown");
+    script::bind<addItem>(L, ctx, "AddItem");
+    script::bind<deleteItem>(L, ctx, "DeleteItem");
+    script::bind<selectedItem>(L, ctx, "GetSelectedItem");
+    script::bind<setSelectedItem>(L, ctx, "SetSelectedItem");
+    script::bind<setStateToScene>(L, ctx, "SetStateToScene");
+    script::bind<saveVolumes>(L, ctx, "SaveVolumes");
     for (const char* name : {"OnLevelMouseIn", "OnLevelMouseOut", "OnInfoMouseIn", "OnInfoMouseOut", "OnInfoPlayButtonDown",
                              "ShowLevelInfo", "LocationExpanded", "LocationCollapsed", "EndLevelAnimStageCompleted",
                              "OpenStartBuildings"})
@@ -223,6 +362,10 @@ class RachelModule : public script::GameModule {
     for (const char* name : kWindowTypes) script::addWindowType(L, ctx, name);
     ctx.wm.addWindowType("GameWindow", [&ctx](ui::WindowManager& wm) { return std::make_unique<GameWindow>(wm, ctx); });
     ctx.wm.addWindowType("CMutantButton", [&ctx](ui::WindowManager& wm) { return std::make_unique<MutantButton>(wm, ctx); });
+    // options.lua's volume rows are SoundSliders named sfxlevelslider / musiclevelslider. OptionsWindow and
+    // SaveVolumes already read those names; the live level goes through the engine volume hook (M6 plays it).
+    ctx.wm.addWindowType("SoundSlider", [](ui::WindowManager& wm) { return std::make_unique<ui::SliderWindow>(wm); });
+    ctx.wm.addWindowType("ListBox", [](ui::WindowManager& wm) { return std::make_unique<UserListWindow>(wm); });
   }
 
   void registerGlobals(lua_State* L, ScriptContext& ctx) const override {

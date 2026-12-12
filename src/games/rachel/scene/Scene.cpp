@@ -295,7 +295,30 @@ void Scene::runHandler(SceneObject& obj, const MouseHandlerDoc& h) {
   if (h.watchT >= 0 && obj.t != h.watchT) return;
   if (!h.script.empty()) host_.runScript(*this, obj, h.script, false);
   for (const SetDoc& s : h.sets) applySet(&obj, s);
-  if (!h.windowScript.empty()) host_.runScript(*this, obj, h.windowScript, true);
+  if (!h.windowScript.empty()) {
+    windowScriptRan_ = true;
+    host_.runScript(*this, obj, h.windowScript, true);
+  }
+}
+
+const std::string* buttonScript(const std::vector<std::unique_ptr<SceneObject>>& list, SceneObject*& owner) {
+  for (const auto& o : list) {
+    if (!o->doc().mouseUp.windowScript.empty()) {
+      owner = o.get();
+      return &o->doc().mouseUp.windowScript;
+    }
+    if (const std::string* nested = buttonScript(o->children(), owner)) return nested;
+  }
+  return nullptr;
+}
+
+bool Scene::runButtonWindowScript() {
+  SceneObject* owner = nullptr;
+  const std::string* code = buttonScript(roots_, owner);
+  if (!code || !owner) return false;
+  windowScriptRan_ = true;
+  host_.runScript(*this, *owner, *code, true);
+  return true;
 }
 
 // TButtonLogo has no handlers in the scene: the class shows over and down itself, and a release on it opens its link,
@@ -339,6 +362,7 @@ bool Scene::mouseDown(float x, float y) {
 
 bool Scene::mouseUp(float x, float y) {
   mouseMove(x, y);
+  windowScriptRan_ = false;
   if (!hover_) return false;
   if (hover_->kind == ObjectKind::ButtonLogo) logoEvent(*hover_, 3);
   else runHandler(*hover_, hover_->doc().mouseUp);

@@ -101,6 +101,11 @@ class Scene {
   bool mouseUp(float x, float y);
   void mouseLeave();
   SceneObject* hover() const { return hover_; }
+  // True when the last mouse-up ran a window script (the <watch t/> gate passed).
+  bool windowScriptRan() const { return windowScriptRan_; }
+  // The dialog buttons (options OK, quit No, pre-level Start) keep their action in one mouse-up window script.
+  // A click the image did not take still runs that script: the widget is the control.
+  bool runButtonWindowScript();
 
   // ---- drawing ----
   void draw(gfx::Renderer& r, gfx::PointF origin, float alpha) const;
@@ -139,6 +144,7 @@ class Scene {
   double now_ = 0;
   int depth_ = 0;  // nested setState calls (a runaway chain of sets and scripts stops at kMaxDepth)
   SceneObject* hover_ = nullptr;
+  bool windowScriptRan_ = false;
   std::set<std::string> warned_;
   mutable std::vector<std::shared_ptr<gfx::Texture>> pages_;
   mutable std::vector<bool> pageTried_;

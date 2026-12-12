@@ -41,10 +41,11 @@ bool MutantButton::onMouseDown(int x, int y) {
 }
 
 bool MutantButton::onMouseUp(int x, int y) {
-  const bool hit = scene_ && scene_->mouseUp(static_cast<float>(x), static_cast<float>(y));
-  // The scene button's window script is CloseWindow(); OnStartLevel(). A click the scene did not hit still starts:
-  // the widget is the start control.
-  if (!hit && ctx_.host) ctx_.host->runString("CloseWindow(); OnStartLevel();");
+  if (!scene_) return true;
+  scene_->mouseUp(static_cast<float>(x), static_cast<float>(y));
+  // The image sits inside the widget. A click the image did not take (or whose <watch t/> gate missed) still runs
+  // the button's window script: pre-level Start, options OK, quit No, choose-player OK.
+  if (!scene_->windowScriptRan()) scene_->runButtonWindowScript();
   return true;
 }
 

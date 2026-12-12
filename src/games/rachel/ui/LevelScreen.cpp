@@ -140,6 +140,8 @@ void LevelScreen::stop() {
   if (sim_) sim_->stop();
 }
 
+int LevelScreen::karma() const { return sim_ ? sim_->karma() : 0; }
+
 std::string LevelScreen::summary() const {
   if (!sim_) return {};
   char buf[80];

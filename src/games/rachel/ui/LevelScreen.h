@@ -22,6 +22,7 @@ class LevelScreen : public SceneScreen {
   void retry();
   void stop();
   std::string summary() const;
+  int karma() const;
 
   void update(double nowMs) override;
   void draw(gfx::Renderer& r, gfx::PointF origin, float alpha) const override;

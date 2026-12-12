@@ -35,6 +35,8 @@ class RachelWorld : public script::GameState {
   int registerScene(Scene& scene);
   void unregisterScene(int id) { scenes_.erase(id); }
   Scene* scene(int id) const;
+  // SetStateToScene: the named object in a dialog scene (lua_windows), else the first scene that has it.
+  void setObjectState(const std::string& id, const std::string& state);
 
  private:
   script::ScriptContext& ctx_;
