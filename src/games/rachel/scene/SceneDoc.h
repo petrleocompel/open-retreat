@@ -29,7 +29,8 @@ class Attrs {
   std::map<std::string, std::string> map_;
 };
 
-// "1.0, 0.5" -> {1, 0.5}: the numbers of a comma-separated list (spaces ignored, unreadable items skipped).
+// "1.0, 0.5" -> {1, 0.5}: the numbers of a list separated by commas or whitespace (some shipped keys mix both; unreadable
+// items are skipped).
 std::vector<double> parseNumbers(std::string_view text);
 
 // <set type object .../>: the target object, the search scope and every other attribute (st, f, v, a, p, ...).

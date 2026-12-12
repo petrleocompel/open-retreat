@@ -1,0 +1,84 @@
+#pragma once
+
+// The game controller (docs/re/rachel-menu.md section 3): the singleton at 0x7fb658 that owns every screen and moves
+// between them through a table of {from, to, event, handler} transitions. Natives post events to it (OnPlay posts 2); an
+// event with no row for the current state is dropped. The GameWindow owns it and ticks it once per frame.
+
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "gfx/Renderer.h"
+
+namespace choco::script {
+struct ScriptContext;
+}
+
+namespace choco::games::rachel {
+
+class MainMenuScreen;
+class SceneScreen;
+
+class GameController {
+ public:
+  explicit GameController(script::ScriptContext& ctx);
+  ~GameController();
+  GameController(const GameController&) = delete;
+  GameController& operator=(const GameController&) = delete;
+
+  int state() const { return state_; }
+  // PostEvent (0x476600): the first row whose `from` is the current state and whose event matches moves to `to` and runs
+  // its handler, which may post the next event at once. Logs `[rachel] fsm <from> -(<event>)-> <to>`.
+  void postEvent(int event);
+  // The controller update (0x478050): in state 0 it waits 200 ms and builds the menu (state 1); then it finishes a texture
+  // load the menu asked for and ticks the active screen.
+  void update(double nowMs);
+
+  SceneScreen* active() const { return active_; }
+  MainMenuScreen* mainMenu() const { return menu_.get(); }
+  SceneScreen* mapScreen() const { return map_.get(); }
+
+  // ---- the Lua callbacks the controller and its screens bind ----
+  void onTexturesLoadingStart();
+  void onSkipComics();
+  void onTrophyRoomClose() { postEvent(0x11); }
+
+  void draw(gfx::Renderer& r, gfx::PointF origin, float alpha) const;
+
+ private:
+  struct Row {
+    int from, to, event;
+    void (GameController::*handler)(int from, int to);
+    unsigned address;  // the original handler, for the log
+  };
+  void buildMenu();
+  void createMapAndLoading();
+  void swapTo(SceneScreen* s);
+  // Swaps `next` in and puts it in `slot`; the screen it replaces lives until the next update, as a script of its scene
+  // may still be on the stack.
+  void replace(std::unique_ptr<SceneScreen>& slot, std::unique_ptr<SceneScreen> next);
+  SceneScreen* sceneScreen(std::unique_ptr<SceneScreen>& slot, const char* className, const std::string& path);
+  // The handlers, by original address.
+  void play(int from, int to);          // 0x477770
+  void introComic(int from, int to);    // 0x477670
+  void toMap(int from, int to);         // 0x476690 and 0x4767a0
+  void toMenu(int from, int to);        // 0x4766f0
+  void endingComic(int from, int to);   // 0x4778f0
+  void trophyRoom(int from, int to);    // 0x477a60
+  void closeTrophies(int from, int to); // 0x477af0
+  void finalScreen(int from, int to);   // 0x477b60
+  void notYet(int from, int to);        // levels (M4)
+
+  script::ScriptContext& ctx_;
+  std::vector<Row> table_;
+  const Row* running_ = nullptr;  // the row whose handler runs (for notYet's log)
+  int state_ = 0;
+  double now_ = 0, last_ = -1, bootWait_ = 0;
+  std::string location_, level_;  // +0x1010, +0x1014: empty until a level is chosen
+  std::unique_ptr<MainMenuScreen> menu_;
+  std::unique_ptr<SceneScreen> map_, loading_, comics_, trophies_, final_;
+  std::vector<std::unique_ptr<SceneScreen>> retired_;
+  SceneScreen* active_ = nullptr;
+};
+
+}  // namespace choco::games::rachel
