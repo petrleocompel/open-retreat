@@ -112,6 +112,14 @@ bool LevelScreen::open(const std::string& configXml, const std::string& location
     log("[rachel] nirvana_room missing " + roomFile);
   }
 
+  if (Scene* level = scene()) {
+    if (SceneObject* gong = level->find("gong")) {
+      const gfx::PointF at = gong->scenePos();
+      plan_.gongX = at.x;
+      plan_.gongY = at.y;
+      plan_.hasGong = true;
+    }
+  }
   sim_ = std::make_unique<SpaSim>(
       plan_, [this](const std::string& line) { log(line); },
       [this](const std::string& name) { playSound(name); });
@@ -318,6 +326,34 @@ std::string LevelScreen::summary() const {
   return buf;
 }
 
+void LevelScreen::syncGongAndFinish() {
+  if (!sim_) return;
+  if (Scene* level = scene()) {
+    if (SceneObject* gong = level->find("gong")) {
+      const char* want = sim_->readyCount() > 0 ? "glow" : "check_gong";
+      if (gong->stateId() != want && gong->stateId() != "gong") level->setState(*gong, want);
+    }
+  }
+  if (gui_) {
+    if (SceneObject* closed = gui_->find("closed")) {
+      const int teg = sim_->goalsMet() ? 1 : 0;
+      if (closed->t != teg) {
+        closed->t = teg;
+        if (teg) closed->frame = "finish_1";
+        else closed->frame = "t_closed";
+      }
+    }
+  }
+}
+
+void LevelScreen::onGongDown() {
+  if (sim_) sim_->gong(true);
+}
+
+void LevelScreen::onDownClosedTimer() {
+  if (sim_) sim_->finish();
+}
+
 void LevelScreen::update(double nowMs) {
   SceneScreen::update(nowMs);
   if (gui_) gui_->update(nowMs);
@@ -328,6 +364,7 @@ void LevelScreen::update(double nowMs) {
     sim_->tick(dtMs / 1000.0);
     refreshHud();
     noteSprite();
+    syncGongAndFinish();
   }
   if (sim_ && sim_->end() != SpaEnd::None) clearSnapshot();
   else if (sim_ && sim_->resumable()) persist(false);
@@ -345,6 +382,11 @@ void LevelScreen::draw(gfx::Renderer& r, gfx::PointF origin, float alpha) const 
 bool LevelScreen::mouseMove(float x, float y) {
   if (sim_ && sim_->hotspot(x, y)) {
     mouseLeave();
+    if (gui_) gui_->mouseLeave();
+    return true;
+  }
+  if (gui_ && gui_->mouseMove(x, y)) {
+    mouseLeave();
     return true;
   }
   return SceneScreen::mouseMove(x, y);
@@ -352,11 +394,13 @@ bool LevelScreen::mouseMove(float x, float y) {
 
 bool LevelScreen::mouseDown(float x, float y) {
   if (sim_ && sim_->press(x, y)) return true;
+  if (gui_ && gui_->mouseDown(x, y)) return true;
   return SceneScreen::mouseDown(x, y);
 }
 
 bool LevelScreen::mouseUp(float x, float y) {
   if (sim_ && sim_->hotspot(x, y)) return true;
+  if (gui_ && gui_->mouseUp(x, y)) return true;
   return SceneScreen::mouseUp(x, y);
 }
 

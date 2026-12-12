@@ -1,5 +1,9 @@
 """Rachel's Retreat M4. One Bamboo Island level: load the scene, serve three clients, win once,
-fail once, retry, and return to the map. A busy station rejects the client already in service."""
+fail once, retry, and return to the map. A busy station rejects the client already in service.
+
+R2: karma and nirvana land when Ready clients are gonged (or auto-sent / day-end flushed). Meeting
+3/350 no longer ends the day early — the day clock (or Finish) resolves the win, so this script
+waits out the 55s day after seating."""
 import argparse
 import os
 from pathlib import Path
@@ -24,6 +28,8 @@ BAMBOO = (90, 453)
 START = (400, 470)
 C0, C1, C2 = (382, 230), (410, 244), (437, 260)
 R4, R2 = (508, 247), (28, 127)
+GONG = (86, 130)
+FINISH = (761, 60)
 # Fail / win dialog buttons. The lost-screen buttons are literal x,y with a 95x34 image; the win
 # button is centred (kCenter-20, kCenter+137) on the 800x600 result screen.
 RETRY = (530, 480)
@@ -45,11 +51,16 @@ steps = [
     # Nobody is seated. The day (55s) runs out and the client goal fails once.
     "wait 56000", "expect-window file_dialog 8000", "dump", "screenshot fail.png",
     click(RETRY), "wait 400", "dump",
-    # Retry: seat the three housewives. Client 2 is offered to R2 while client 1 is still there.
+    # Retry: seat the three housewives. Gong each Ready client alone so the pair bonus does not
+    # change the long-standing 420 karma total. Client 2 is offered to R2 while client 1 is still there.
     "wait 3000", click(C0), click(R4),
-    "wait 14000", click(C1), click(R2),
+    "wait 11000", click(GONG),
+    "wait 3000", click(C1), click(R2),
     "wait 6000", click(C2), click(R2), click(R4),
-    "wait 12000", "expect-window result_level 8000", "dump", "screenshot win.png",
+    "wait 5000", click(GONG),
+    "wait 8000", click(GONG),
+    "wait 500", click(FINISH),
+    "wait 500", "expect-window result_level 8000", "dump", "screenshot win.png",
     click(WIN_OK), "wait 800", "dump", "screenshot map.png",
 ]
 script = out / "play.script"

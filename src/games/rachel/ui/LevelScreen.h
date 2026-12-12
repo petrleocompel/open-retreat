@@ -35,12 +35,16 @@ class LevelScreen : public SceneScreen {
   bool mouseMove(float x, float y) override;
   bool mouseDown(float x, float y) override;
   bool mouseUp(float x, float y) override;
+  // Scene natives forward here while the spa is open.
+  void onGongDown();
+  void onDownClosedTimer();
 
  private:
   void showStations();
   void drawClients(gfx::Renderer& r, gfx::PointF origin, float alpha) const;
   void noteSprite();
   void refreshHud();
+  void syncGongAndFinish();
   void openDialog(SpaEnd end);
   void fillDialog();
   void setNumber(const char* name, int value) const;

@@ -242,6 +242,9 @@ SpaLevelPlan readSpaLevel(std::string_view xml, std::string_view locationId, std
     double drink1 = 0;
     double waitTrauma = 0;
     double waitHardTrauma = 0;
+    int startNirvana = 4;
+    double waitNextWish1 = 2;
+    double waitNextWish2 = 4;
   };
   std::map<std::string, Archetype> archetypes;
   int drinkBonus0 = 0;
@@ -258,6 +261,24 @@ SpaLevelPlan readSpaLevel(std::string_view xml, std::string_view locationId, std
         out.nirvanaMusicMedium = nir.attribute("client_count_medium").as_int(out.nirvanaMusicMedium);
       if (!nir.attribute("client_long").empty()) out.nirvanaMusicLong = nir.attribute("client_long").as_int(out.nirvanaMusicLong);
     }
+    if (const pugi::xml_node points = childNamed(globals, "nirvana_points")) {
+      out.nirvanaGood = attrInt(points, "good", out.nirvanaGood);
+      out.nirvanaNeutral = attrInt(points, "neutral", out.nirvanaNeutral);
+      out.nirvanaBad = attrInt(points, "bad", out.nirvanaBad);
+    }
+    if (const pugi::xml_node pairs = childNamed(globals, "nirvana_for_pairs")) {
+      out.pairsManna = attrInt(pairs, "manna", out.pairsManna);
+      out.pairsDelta = attrInt(pairs, "delta", out.pairsDelta);
+    }
+    if (const pugi::xml_node tb = childNamed(globals, "time_bonus")) {
+      if (!tb.attribute("time").empty()) out.timeBonusWindow = tb.attribute("time").as_double(out.timeBonusWindow);
+      out.timeBonusManna = attrInt(tb, "manna", out.timeBonusManna);
+      out.timeBonusDelta = attrInt(tb, "delta_manna", out.timeBonusDelta);
+      out.timeBonusMinClients = attrInt(tb, "start_count_client", out.timeBonusMinClients);
+    }
+    if (const pugi::xml_node gong = childNamed(globals, "remainder_gong")) {
+      if (!gong.attribute("delay").empty()) out.gongDelay = gong.attribute("delay").as_double(out.gongDelay);
+    }
     const pugi::xml_node bonus = childNamed(globals, "drink_bonus");
     if (bonus && !bonus.attribute("bonus0").empty()) drinkBonus0 = bonus.attribute("bonus0").as_int(drinkBonus0);
     for (pugi::xml_node kind = childNamed(globals, "clients").first_child(); kind; kind = kind.next_sibling()) {
@@ -266,6 +287,9 @@ SpaLevelPlan readSpaLevel(std::string_view xml, std::string_view locationId, std
       a.drink1 = kind.attribute("drink1").as_double(0);
       a.waitTrauma = kind.attribute("wait_trauma").as_double(0);
       a.waitHardTrauma = kind.attribute("wait_hard_trauma").as_double(0);
+      a.startNirvana = attrInt(kind, "start_nirvana", a.startNirvana);
+      a.waitNextWish1 = kind.attribute("wait_next_wish1").as_double(a.waitNextWish1);
+      a.waitNextWish2 = kind.attribute("wait_next_wish2").as_double(a.waitNextWish2);
       const pugi::xml_node tips = kind.child("tips");
       const pugi::xml_node neg = tips.child("negative");
       a.lossNirvana = attrInt(neg, "loss_nirvana", 0);
@@ -367,7 +391,11 @@ SpaLevelPlan readSpaLevel(std::string_view xml, std::string_view locationId, std
           c.mentorKarma = a.mentor;
           c.effectNirvana = a.effectNirvana;
           c.sootersStation = a.sootersStation;
+          c.startNirvana = a.startNirvana;
+          c.waitNextWish1 = a.waitNextWish1;
+          c.waitNextWish2 = a.waitNextWish2;
         }
+        if (!client.attribute("start_nirvana").empty()) c.startNirvana = attrInt(client, "start_nirvana", c.startNirvana);
         out.clients.push_back(std::move(c));
       }
       out.found = true;
@@ -473,11 +501,22 @@ SpaSim::SpaSim(SpaLevelPlan plan, std::function<void(const std::string&)> log, s
     : plan_(std::move(plan)), log_(std::move(log)), cue_(std::move(cue)), runs_(plan_.clients.size()),
       occupant_(plan_.stations.size(), -1), purse_(plan_.purse), soothers_(plan_.stations.size(), 0) {
   armPatience();
+  armMeters();
 }
 
 void SpaSim::armPatience() {
   for (std::size_t i = 0; i < runs_.size() && i < plan_.clients.size(); ++i)
     runs_[i].patience = plan_.clients[i].patience;
+}
+
+void SpaSim::armMeters() {
+  for (std::size_t i = 0; i < runs_.size() && i < plan_.clients.size(); ++i) {
+    runs_[i].meter = plan_.clients[i].startNirvana;
+    runs_[i].services = 0;
+    runs_[i].readyLeft = 0;
+    runs_[i].wishGate = 0;
+    runs_[i].readyAt = 0;
+  }
 }
 
 void SpaSim::note(const std::string& line) {
@@ -656,6 +695,7 @@ void SpaSim::retry() {
   }
   for (ClientRun& r : runs_) r = {};
   armPatience();
+  armMeters();
   std::fill(occupant_.begin(), occupant_.end(), -1);
   selected_ = -1;
   karma_ = 0;
@@ -673,6 +713,7 @@ void SpaSim::retry() {
   endFresh_ = false;
   hudKarma_ = -1;
   hudNirvana_ = -1;
+  goalsNoted_ = false;
   stopped_ = false;
   startedOnce_ = false;
   playing_ = false;
@@ -718,6 +759,100 @@ int SpaSim::unserved() const {
   for (const ClientRun& r : runs_)
     if (r.phase != Phase::Departed) ++n;
   return n;
+}
+
+int SpaSim::readyCount() const {
+  int n = 0;
+  for (const ClientRun& r : runs_)
+    if (r.phase == Phase::Ready) ++n;
+  return n;
+}
+
+bool SpaSim::goalsMet() const {
+  return nirvana_ >= plan_.goals.clients && karma_ >= plan_.goals.karma;
+}
+
+void SpaSim::noteGoals() {
+  if (goalsNoted_ || !goalsMet()) return;
+  goalsNoted_ = true;
+  char buf[96];
+  std::snprintf(buf, sizeof buf, "[rachel] goals met karma=%d/%d nirvana=%d/%d finish ready", karma_, plan_.goals.karma,
+                nirvana_, plan_.goals.clients);
+  note(buf);
+}
+
+void SpaSim::gong(bool manual) {
+  if (!playing_ || stopped_ || end_ != SpaEnd::None) return;
+  sendReady(manual);
+}
+
+void SpaSim::finish() {
+  if (!playing_ || stopped_ || end_ != SpaEnd::None) {
+    note("[rachel] DownClosedTimer ignored");
+    return;
+  }
+  if (!goalsMet()) {
+    note("[rachel] DownClosedTimer ignored goals unmet");
+    return;
+  }
+  note("[rachel] DownClosedTimer");
+  resolve(SpaEnd::Win);
+}
+
+void SpaSim::sendReady(bool manual) {
+  std::vector<std::size_t> ready;
+  double oldest = time_;
+  for (std::size_t i = 0; i < runs_.size(); ++i) {
+    if (runs_[i].phase != Phase::Ready) continue;
+    ready.push_back(i);
+    oldest = std::min(oldest, runs_[i].readyAt);
+  }
+  if (ready.empty()) {
+    if (manual) note("[rachel] OnGongDown empty");
+    return;
+  }
+  const int n = static_cast<int>(ready.size());
+  int groupBonus = 0;
+  if (n >= 2) groupBonus += plan_.pairsManna + (n - 2) * plan_.pairsDelta;
+  if (manual && n >= plan_.timeBonusMinClients && plan_.timeBonusWindow > 0 &&
+      time_ - oldest <= plan_.timeBonusWindow + 0.001) {
+    groupBonus += plan_.timeBonusManna + std::max(0, n - plan_.timeBonusMinClients) * plan_.timeBonusDelta;
+  }
+  const int share = n > 0 ? groupBonus / n : 0;
+  int rem = groupBonus - share * n;
+  char head[120];
+  std::snprintf(head, sizeof head, "[rachel] %s clients=%d bonus=%d", manual ? "OnGongDown" : "gong timeout", n,
+                groupBonus);
+  note(head);
+  for (std::size_t idx = 0; idx < ready.size(); ++idx) {
+    const std::size_t i = ready[idx];
+    ClientRun& r = runs_[i];
+    int pay = r.award + share + (static_cast<int>(idx) < rem ? 1 : 0);
+    if (pay < 0) pay = 0;
+    karma_ += pay;
+    ++nirvana_;
+    const std::string station = r.station >= 0 ? plan_.stations[static_cast<std::size_t>(r.station)].type : std::string();
+    char buf[140];
+    std::snprintf(buf, sizeof buf, "[rachel] depart client %zu station %s karma +%d = %d nirvana %d/%d", i,
+                  station.c_str(), pay, karma_, nirvana_, plan_.goals.clients);
+    note(buf);
+    enterNirvanaRoom(i);
+    r.phase = Phase::Departed;
+    r.award = 0;
+    r.readyLeft = 0;
+    r.station = -1;
+    departWalk(i);
+  }
+  syncMusic();
+  hud();
+  noteGoals();
+}
+
+void SpaSim::scoreDayEnd() {
+  if (readyCount() > 0) sendReady(false);
+  if (goalsMet()) resolve(SpaEnd::Win);
+  else if (nirvana_ < plan_.goals.clients) resolve(SpaEnd::FailClients);
+  else resolve(SpaEnd::FailKarma);
 }
 
 gfx::PointF SpaSim::waitPoint(std::size_t client) const {
@@ -823,23 +958,47 @@ void SpaSim::serve(double dt) {
     if (r.phase != Phase::Serving) continue;
     r.serveLeft -= dt;
     if (r.serveLeft > 0) continue;
-    if (r.station >= 0 && r.station < static_cast<int>(occupant_.size())) occupant_[static_cast<std::size_t>(r.station)] = -1;
-    r.phase = Phase::Departed;
-    karma_ += r.award;
-    ++nirvana_;
-    const std::string station = r.station >= 0 ? plan_.stations[static_cast<std::size_t>(r.station)].type : std::string();
-    char buf[120];
-    std::snprintf(buf, sizeof buf, "[rachel] depart client %zu station %s karma +%d = %d nirvana %d/%d", i, station.c_str(),
-                  r.award, karma_, nirvana_, plan_.goals.clients);
+    const int stationIdx = r.station;
+    if (stationIdx >= 0 && stationIdx < static_cast<int>(occupant_.size())) occupant_[static_cast<std::size_t>(stationIdx)] = -1;
+    const SpaClient& c = plan_.clients[i];
+    const std::string station =
+        stationIdx >= 0 ? plan_.stations[static_cast<std::size_t>(stationIdx)].type : std::string();
+    const int before = r.meter;
+    r.meter = std::min(plan_.meterFull, r.meter + plan_.nirvanaGood);
+    ++r.services;
+    r.soothed = false;
+    char buf[160];
+    std::snprintf(buf, sizeof buf, "[rachel] service client %zu station %s award=%d meter %d->%d", i, station.c_str(),
+                  r.award, before, r.meter);
     note(buf);
     cue("client_finish");
-    enterNirvanaRoom(i);
-    syncMusic();
-    departWalk(i);
-    hud();
-    if (nirvana_ >= plan_.goals.clients && karma_ >= plan_.goals.karma) resolve(SpaEnd::Win);
+    if (r.meter >= plan_.meterFull) {
+      r.phase = Phase::Ready;
+      r.readyLeft = plan_.gongDelay;
+      r.readyAt = time_;
+      std::snprintf(buf, sizeof buf, "[rachel] ready client %zu gong=%.0fs", i, plan_.gongDelay);
+      note(buf);
+      beginWalk(i, waitPoint(i));
+    } else {
+      r.phase = Phase::Waiting;
+      const double gate = r.services <= 1 ? c.waitNextWish1 : c.waitNextWish2;
+      r.wishGate = time_ + gate;
+      r.station = -1;
+      std::snprintf(buf, sizeof buf, "[rachel] next_wish client %zu meter=%d/%d wait=%.0fs", i, r.meter, plan_.meterFull,
+                    gate);
+      note(buf);
+      beginWalk(i, waitPoint(i));
+    }
     if (!playing_) return;
   }
+  // Auto-send Ready clients whose remainder_gong timer has elapsed.
+  bool timedOut = false;
+  for (ClientRun& r : runs_) {
+    if (r.phase != Phase::Ready) continue;
+    r.readyLeft -= dt;
+    if (r.readyLeft <= 0) timedOut = true;
+  }
+  if (timedOut) sendReady(false);
 }
 
 void SpaSim::tick(double dtSeconds) {
@@ -855,11 +1014,7 @@ void SpaSim::tick(double dtSeconds) {
   if (!playing_) return;
   serve(dtSeconds);
   if (!playing_) return;
-  if (plan_.daySeconds > 0 && time_ + 0.001 >= plan_.daySeconds) {
-    if (nirvana_ >= plan_.goals.clients && karma_ >= plan_.goals.karma) resolve(SpaEnd::Win);
-    else if (nirvana_ < plan_.goals.clients) resolve(SpaEnd::FailClients);
-    else resolve(SpaEnd::FailKarma);
-  }
+  if (plan_.daySeconds > 0 && time_ + 0.001 >= plan_.daySeconds) scoreDayEnd();
 }
 
 bool SpaSim::nearestClient(float x, float y, int& index) const {
@@ -901,13 +1056,18 @@ bool SpaSim::nearestStation(float x, float y, int& index) const {
 bool SpaSim::hotspot(float x, float y) const {
   if (!playing_ && end_ == SpaEnd::None) return false;
   int unused = 0;
-  return nearStaff(x, y) || nearestClient(x, y, unused) || nearestStation(x, y, unused);
+  return nearStaff(x, y) || nearGong(x, y) || nearFinish(x, y) || nearestClient(x, y, unused) ||
+         nearestStation(x, y, unused);
 }
 
 void SpaSim::tryAssign(int client, int station) {
   if (client < 0 || station < 0 || static_cast<std::size_t>(client) >= runs_.size()) return;
   ClientRun& r = runs_[static_cast<std::size_t>(client)];
   if (r.phase != Phase::Waiting) return;
+  if (time_ + 0.001 < r.wishGate) {
+    note("[rachel] wish_gate client " + std::to_string(client) + " until " + secs(r.wishGate));
+    return;
+  }
   const SpaStation& s = plan_.stations[static_cast<std::size_t>(station)];
   const SpaClient& c = plan_.clients[static_cast<std::size_t>(client)];
   if (!clientWants(c, s.type)) {
@@ -950,7 +1110,7 @@ void SpaSim::tryAssign(int client, int station) {
     extraTime = c.drinkExtra;
   }
   r.serveLeft = s.clientTime + extraTime;
-  r.award = base + extra;
+  r.award += base + extra;
   occupant_[static_cast<std::size_t>(station)] = client;
   selected_ = -1;
   applyStaffBonuses(static_cast<std::size_t>(client), station);
@@ -1010,9 +1170,9 @@ std::string writeSpaSnapshot(const SpaSnapshot& snap) {
     const SpaSnapshot::Client& c = snap.clients[i];
     std::snprintf(buf, sizeof buf,
                   "client %zu phase %s station %d serve %.3f award %d x %.3f y %.3f shown %d walking %d dx %.3f dy %.3f "
-                  "fx %.3f fy %.3f gx %.3f gy %.3f left %.3f dur %.3f\n",
+                  "fx %.3f fy %.3f gx %.3f gy %.3f left %.3f dur %.3f meter %d ready %.3f services %d\n",
                   i, c.phase.c_str(), c.station, c.serveLeft, c.award, c.x, c.y, c.shown ? 1 : 0, c.walking ? 1 : 0, c.dirX,
-                  c.dirY, c.fromX, c.fromY, c.goalX, c.goalY, c.walkLeft, c.walkDur);
+                  c.dirY, c.fromX, c.fromY, c.goalX, c.goalY, c.walkLeft, c.walkDur, c.meter, c.readyLeft, c.services);
     out += buf;
   }
   return out;
@@ -1079,9 +1239,14 @@ std::optional<SpaSnapshot> readSpaSnapshot(std::string_view text) {
           !word(in, "gy") || !(in >> c.goalY) || !word(in, "left") || !(in >> c.walkLeft) || !word(in, "dur") ||
           !(in >> c.walkDur))
         return std::nullopt;
+      // R2 fields are optional so an older mid-day file still restores.
+      if (word(in, "meter")) {
+        if (!(in >> c.meter) || !word(in, "ready") || !(in >> c.readyLeft) || !word(in, "services") || !(in >> c.services))
+          return std::nullopt;
+      }
       if (index != expect) return std::nullopt;
-      if (c.phase != "scheduled" && c.phase != "waiting" && c.phase != "serving" && c.phase != "departed" &&
-          c.phase != "left")
+      if (c.phase != "scheduled" && c.phase != "waiting" && c.phase != "serving" && c.phase != "ready" &&
+          c.phase != "departed" && c.phase != "left")
         return std::nullopt;
       c.shown = shown != 0;
       c.walking = walking != 0;
@@ -1101,10 +1266,24 @@ const char* SpaSim::phaseName(Phase phase) {
     case Phase::Scheduled: return "scheduled";
     case Phase::Waiting: return "waiting";
     case Phase::Serving: return "serving";
+    case Phase::Ready: return "ready";
     case Phase::Departed: return "departed";
     case Phase::Left: return "left";
   }
   return "";
+}
+
+bool SpaSim::nearGong(float x, float y) const {
+  if (!plan_.hasGong || readyCount() <= 0) return false;
+  const float dx = x - plan_.gongX, dy = y - plan_.gongY;
+  return dx * dx + dy * dy <= 36.f * 36.f;
+}
+
+bool SpaSim::nearFinish(float x, float y) const {
+  if (!goalsMet()) return false;
+  // location GUI day_timer / closed sits near the sun progress (Bamboo ~761,60).
+  const float dx = x - 761.f, dy = y - 60.f;
+  return dx * dx + dy * dy <= 40.f * 40.f;
 }
 
 std::string SpaSim::resumeKey() const {
@@ -1146,6 +1325,9 @@ SpaSnapshot SpaSim::capture(const std::string& location, const std::string& leve
     c.walking = r.walking;
     c.walkLeft = r.walkLeft;
     c.walkDur = r.walkDur;
+    c.meter = r.meter;
+    c.readyLeft = r.readyLeft;
+    c.services = r.services;
     snap.clients.push_back(std::move(c));
   }
   return snap;
@@ -1162,6 +1344,7 @@ bool SpaSim::restore(const SpaSnapshot& snap) {
     if (c.phase == "scheduled") r.phase = Phase::Scheduled;
     else if (c.phase == "waiting") r.phase = Phase::Waiting;
     else if (c.phase == "serving") r.phase = Phase::Serving;
+    else if (c.phase == "ready") r.phase = Phase::Ready;
     else if (c.phase == "departed") r.phase = Phase::Departed;
     else if (c.phase == "left") r.phase = Phase::Left;
     else return false;
@@ -1182,6 +1365,13 @@ bool SpaSim::restore(const SpaSnapshot& snap) {
     r.walking = c.walking;
     r.walkLeft = c.walkLeft;
     r.walkDur = c.walkDur;
+    r.meter = c.meter > 0 ? c.meter : plan_.clients[i].startNirvana;
+    r.readyLeft = c.readyLeft;
+    r.services = c.services;
+    if (r.phase == Phase::Ready) {
+      if (r.readyLeft <= 0) r.readyLeft = plan_.gongDelay;
+      r.readyAt = snap.time;
+    }
     r.patience = plan_.clients[i].patience;
     if (r.phase != Phase::Scheduled) {
       r.patience = patienceAfterTrauma(plan_.clients[i]);
@@ -1205,6 +1395,7 @@ bool SpaSim::restore(const SpaSnapshot& snap) {
   endFresh_ = false;
   hudKarma_ = -1;
   hudNirvana_ = -1;
+  goalsNoted_ = goalsMet();
   rebuildNirvanaRoom();
   char buf[160];
   std::snprintf(buf, sizeof buf, "[rachel] restore clients=%zu karma=%d nirvana=%d t=%.1f", runs_.size(), karma_, nirvana_,
@@ -1388,6 +1579,14 @@ void SpaSim::workerHelp() {
 bool SpaSim::press(float x, float y) {
   if (!playing_) return false;
   if (pressStaff(x, y)) return true;
+  if (nearGong(x, y)) {
+    gong(true);
+    return true;
+  }
+  if (nearFinish(x, y)) {
+    finish();
+    return true;
+  }
   int client = -1, station = -1;
   const bool onClient = nearestClient(x, y, client);
   const bool onStation = nearestStation(x, y, station);

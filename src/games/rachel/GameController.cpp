@@ -511,6 +511,16 @@ void GameController::onRetry() {
   else ctx_.log.write("[rachel] OnRetry ignored");
 }
 
+void GameController::onGongDown() {
+  if (spa_) spa_->onGongDown();
+  else ctx_.log.write("[rachel] OnGongDown ignored");
+}
+
+void GameController::onDownClosedTimer() {
+  if (spa_) spa_->onDownClosedTimer();
+  else ctx_.log.write("[rachel] DownClosedTimer ignored");
+}
+
 void GameController::onWin() {
   if (state_ != 7) {
     ctx_.log.write("[rachel] Win ignored");

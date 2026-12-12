@@ -105,6 +105,14 @@ void retryLevel(ScriptContext& ctx) {
   if (auto* game = controller(ctx)) game->onRetry();
 }
 
+void gongDown(ScriptContext& ctx) {
+  if (auto* game = controller(ctx)) game->onGongDown();
+}
+
+void downClosedTimer(ScriptContext& ctx) {
+  if (auto* game = controller(ctx)) game->onDownClosedTimer();
+}
+
 void winLevel(ScriptContext& ctx) {
   if (auto* game = controller(ctx)) game->onWin();
 }
@@ -347,6 +355,8 @@ class RachelModule : public script::GameModule {
     script::bind<startLevel>(L, ctx, "OnStartLevel");
     script::bind<initPreLevel>(L, ctx, "InitPreLevelWindow");
     script::bind<retryLevel>(L, ctx, "OnRetry");
+    script::bind<gongDown>(L, ctx, "OnGongDown");
+    script::bind<downClosedTimer>(L, ctx, "DownClosedTimer");
     script::bind<winLevel>(L, ctx, "Win");
     script::bind<exitLevel>(L, ctx, "OnExit");
     script::bind<leaveToMap>(L, ctx, "OnExitToMap");

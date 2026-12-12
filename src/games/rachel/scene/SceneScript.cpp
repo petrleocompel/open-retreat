@@ -42,6 +42,30 @@ int verbSetSt(lua_State* L) {
   return 0;
 }
 
+// getTeg(object) -> number (SceneObject::t)
+int verbGetTeg(lua_State* L) {
+  Scene* s = sceneOf(L);
+  const SceneObject* obj = s ? s->find(argString(L, 1)) : nullptr;
+  lua_pushnumber(L, obj ? obj->t : 0);
+  return 1;
+}
+
+// setTeg(object, value)
+int verbSetTeg(lua_State* L) {
+  Scene* s = sceneOf(L);
+  SceneObject* obj = s ? s->find(argString(L, 1)) : nullptr;
+  if (obj) obj->t = static_cast<int>(lua_tonumber(L, 2));
+  return 0;
+}
+
+// setFrame(object, frame)
+int verbSetFrame(lua_State* L) {
+  Scene* s = sceneOf(L);
+  SceneObject* obj = s ? s->find(argString(L, 1)) : nullptr;
+  if (obj) obj->frame = argString(L, 2);
+  return 0;
+}
+
 // setStateIfState(object, state, condObject, condState): `object` to `state` when condObject is in condState;
 // setStateIfnState when it is not.
 template <bool Is>
@@ -121,6 +145,9 @@ void SceneScript::pushVerbs(lua_State* L, script::ScriptContext& ctx, int sceneI
     const char* name;
     lua_CFunction fn;
   } verbs[] = {{"setSt", &guarded<verbSetSt>},
+               {"getTeg", &guarded<verbGetTeg>},
+               {"setTeg", &guarded<verbSetTeg>},
+               {"setFrame", &guarded<verbSetFrame>},
                {"setStateIfState", &guarded<verbSetStateIf<true>>},
                {"setStateIfnState", &guarded<verbSetStateIf<false>>}};
   for (const auto& v : verbs) {

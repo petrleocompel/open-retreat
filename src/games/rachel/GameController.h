@@ -64,6 +64,9 @@ class GameController {
   void onRetry();
   void onWin();
   void onExitLevel();
+  // Scene natives: OnGongDown sends Ready clients; DownClosedTimer finishes after minimum goals.
+  void onGongDown();
+  void onDownClosedTimer();
   std::string levelSummary() const;
   // InitPreLevelWindow: fills the open pre-level dialog from the selected level.
   void initPreLevelWindow();

@@ -39,6 +39,15 @@ std::string looseTree() {
 
 }  // namespace
 
+
+namespace {
+// R2: one correct service fills a meter that starts at 9; gongDelay 0 auto-sends Ready clients on the same tick.
+void armOneServiceLoop(games::rachel::SpaLevelPlan& plan, int startMeter = 9) {
+  plan.gongDelay = 0;
+  for (games::rachel::SpaClient& c : plan.clients) c.startNirvana = startMeter;
+}
+}  // namespace
+
 TEST_CASE("rachel module: registered, detected from settings.xml, refuses a tree without assets.pfp") {
   const script::GameModule* m = games::findModule("rachel");
   REQUIRE(m != nullptr);
@@ -169,6 +178,7 @@ TEST_CASE("rachel spa: config, busy station, service, win, failure, retry, stop"
   plan.stations.push_back({"R4", 5, 2, 50});
   plan.stations.push_back({"R1", 1, 2, 10});
   plan.waiting = {{10, 10}, {40, 10}};
+  armOneServiceLoop(plan);
 
   std::vector<std::string> lines, cues;
   games::rachel::SpaSim sim(
@@ -192,6 +202,8 @@ TEST_CASE("rachel spa: config, busy station, service, win, failure, retry, stop"
   sim.tick(2);
   CHECK(sim.karma() == 200);
   CHECK(sim.nirvana() == 2);
+  CHECK(sim.goalsMet());
+  sim.finish();
   CHECK(sim.end() == games::rachel::SpaEnd::Win);
   CHECK(sim.takeEnd() == games::rachel::SpaEnd::Win);
   CHECK(sim.takeEnd() == games::rachel::SpaEnd::None);
@@ -208,6 +220,7 @@ TEST_CASE("rachel spa: config, busy station, service, win, failure, retry, stop"
     overlap.clients.push_back({0, 20, {"R6"}, {}});
     overlap.stations.push_back({"R6", 5, 2, 50});
     overlap.waiting = {{508, 256}};
+    armOneServiceLoop(overlap);
     std::vector<std::string> olines;
     games::rachel::SpaSim osim(overlap, [&](const std::string& line) { olines.push_back(line); });
     osim.placeStation("R6", 508, 247);
@@ -217,6 +230,8 @@ TEST_CASE("rachel spa: config, busy station, service, win, failure, retry, stop"
     CHECK(osim.press(508, 247));
     osim.tick(2);
     CHECK(osim.nirvana() == 1);
+    CHECK(osim.goalsMet());
+    osim.finish();
     CHECK(osim.end() == games::rachel::SpaEnd::Win);
     bool assigned = false;
     for (const std::string& line : olines) assigned = assigned || line.find("assign client 0 -> R6") != std::string::npos;
@@ -286,6 +301,7 @@ TEST_CASE("rachel spa: a client walks door, waiting spot, station, exit") {
   plan.waiting = {{80, 0}};
   plan.clients.push_back({0, 20, {"R4"}, {}});
   plan.stations.push_back({"R4", 5, 1, 100});
+  armOneServiceLoop(plan);
 
   std::vector<std::string> lines;
   games::rachel::SpaSim sim(plan, [&](const std::string& line) { lines.push_back(line); });
@@ -341,6 +357,7 @@ TEST_CASE("rachel spa: a mid-day snapshot restores the clock, the score and the 
   plan.waiting = {{40, 0}};
   plan.clients.push_back({0, 30, {"R4"}, {}});
   plan.stations.push_back({"R4", 5, 2, 50});
+  armOneServiceLoop(plan);
 
   std::vector<std::string> lines;
   games::rachel::SpaSim sim(plan, [&](const std::string& line) { lines.push_back(line); });
@@ -837,6 +854,7 @@ TEST_CASE("rachel spa: nirvana count crosses music_range and posts the next mode
   plan.clients.push_back({0, 20, {"R4"}, {}});
   plan.stations.push_back({"R4", 5, 1, 10});
   plan.waiting = {{10, 10}, {40, 10}};
+  armOneServiceLoop(plan);
 
   std::vector<std::string> lines, cues;
   games::rachel::SpaSim sim(
@@ -921,6 +939,7 @@ TEST_CASE("rachel spa: incorrect station, not_type, trauma and drinks change pat
 
   auto run = [&](games::rachel::SpaLevelPlan p) {
     p.waiting = {{10, 10}};
+    armOneServiceLoop(p);
     auto lines = std::make_shared<std::vector<std::string>>();
     games::rachel::SpaSim sim(std::move(p), [lines](const std::string& line) { lines->push_back(line); });
     sim.placeStation("R4", 100, 100);
@@ -1060,6 +1079,7 @@ TEST_CASE("rachel spa: nirvana room xml, step modes and loss_nirvana") {
   plan.stations.push_back({"R4", 5, 1, 10});
   plan.waiting = {{10, 10}, {40, 10}, {70, 10}};
   for (int i = 0; i < 10; ++i) plan.nirvanaSeats.push_back({static_cast<float>(i), 0, 2, 2, {}});
+  armOneServiceLoop(plan);
 
   std::vector<std::string> lines, cues;
   games::rachel::SpaSim sim(
@@ -1077,6 +1097,8 @@ TEST_CASE("rachel spa: nirvana room xml, step modes and loss_nirvana") {
   }
   CHECK(sim.nirvana() == 3);
   CHECK(sim.karma() == 30);
+  CHECK(sim.goalsMet());
+  sim.finish();
   CHECK(sim.end() == games::rachel::SpaEnd::Win);
   int steps = 0;
   bool step1 = false, step4 = false, step7 = false, lost = false;
@@ -1130,6 +1152,7 @@ TEST_CASE("rachel spa: nirvana room xml, step modes and loss_nirvana") {
   crowded.waiting = {{10, 10}};
   for (int i = 0; i < 11; ++i) crowded.clients.push_back({0, 30, {"R4"}, {}});
   for (int i = 0; i < 40; ++i) crowded.nirvanaSeats.push_back({});
+  armOneServiceLoop(crowded);
   lines.clear();
   cues.clear();
   games::rachel::SpaSim band(
@@ -1193,6 +1216,7 @@ TEST_CASE("rachel spa: a hired worker builds soothers and an assistant adds ment
   CHECK(plan.clients[0].sootersStation == doctest::Approx(15));
   plan.waiting = {{10, 10}};
   plan.workmen = {{400, 400}};
+  armOneServiceLoop(plan);
 
   {
     std::vector<std::string> lines;

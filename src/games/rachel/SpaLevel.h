@@ -1,28 +1,18 @@
 #pragma once
 
-// Bamboo Island's playable loop (port/ROADMAP-M3-M7.md M4, port/ROADMAP-POST-M7.md F1 and F4). The numbers come from
-// configs/config.xml and the door, waiting spots and exit from the location's zone file. This is a vertical slice of
-// the spa, not the original station simulation: a matching station awards intake_manna * client_time karma and one
-// Nirvana client; correct_station is the wait, in seconds, before an unseated client leaves; a busy station refuses a
-// second client. A station the client did not ask for is still refused, and it also spends patience and karma:
-// same family uses incorrect_station (percent of patience lost) and the archetype's not_station tip; a different
-// family uses not_type and not_type_station. A wish of Energy, Relax or Beauty (in the station list or in
-// type_queue) matches every station of that family. Easy and hard trauma, when the client XML is non-zero, shorten
-// that wait and apply the archetype's small_trauma / big_trauma tips. A Drink wish adds the archetype's water tip,
-// drink_bonus bonus0 percent of the station award, and drink1 seconds of service. The location's start stations are
-// always placed. A later level also places each named station it asks for, and the best-paying station of each
-// family it asks for, on a free platform, so that level's own goals can be met. A client is drawn walking from the
-// door to a waiting spot, then to the station, then to the exit. The click still lands on the waiting spot, and
-// service time starts when the client is assigned, so a correct seat keeps the M4 timings. A finished client takes a
-// free seat from configs/nirvana_rooms/<location><level>.xml. Occupancy picks one of the EXE's twelve mode vectors
-// (this port uses the first vector of that band) and posts nirvana_mode_N when the step is above the music_range
-// mode. An unserved leave applies the archetype's loss_nirvana tip. A click on the zone workman spot hires one
-// worker, then one assistant, paying their cost from the location purse rather than level karma. The worker
-// seats one waiting client per tick and adds the assist tip; the assistant adds mentoting. That seat builds
-// soothers (task_build_soothers, the scene building state) for sooters_cost, and the client gains effect_nirvana
-// plus sooters_station seconds. Salary comes out every time_salary seconds. start_count staff are not already
-// on the floor, so correct seats with nobody hired stay the same award. Station construction, platforms,
-// furniture, the drink bar, trauma sprites and the CPP_* scene verbs are not simulated.
+// Bamboo Island's playable loop (port/ROADMAP-M3-M7.md M4, port/ROADMAP-1TO1.md R2). The numbers come from
+// configs/config.xml and the door, waiting spots and exit from the location's zone file. A matching station builds
+// intake_manna * client_time into a pending award and adds nirvana_points.good to the client's personal meter
+// (start_nirvana from the client XML, else the archetype). Meter 10 is purple / Ready: the client waits for the gong
+// (OnGongDown) or remainder_gong delay, then enters Nirvana as a group. Karma and the client count land on that send;
+// group size can add nirvana_for_pairs and (on a manual gong) time_bonus. Meeting the level minimums does not end the
+// day — Finish / DownClosedTimer or the day clock does, so SILVER/GOLD stay reachable. correct_station is the wait
+// before an unseated client leaves; a busy station refuses a second client. A wrong station spends patience and karma
+// (incorrect_station / not_type and the archetype tips). Energy / Relax / Beauty match a family. Trauma and Drink
+// wishes keep the D1 rules. Start stations are always placed; later levels also place asked-for stations. Walks still
+// use the waiting spot for clicks. A sent client takes a nirvana-room seat (D2 mode vectors). Unserved leaves apply
+// loss_nirvana. Zone workman hire / soothers stay as in D3. Station construction, platforms, furniture, the drink bar,
+// trauma sprites and CPP_* scene verbs are not simulated.
 
 #include <functional>
 #include <optional>
@@ -71,6 +61,9 @@ struct SpaClient {
   int mentorKarma = 0;        // positive mentoting (the config spells it that way)
   int effectNirvana = 0;      // positive effect_nirvana, added when soothers land on this client
   double sootersStation = 0;  // archetype sooters_station, extra patience seconds
+  int startNirvana = 4;       // personal meter at arrival (client attr, else archetype)
+  double waitNextWish1 = 2;   // delay before the next seat after the first incomplete service
+  double waitNextWish2 = 4;   // delay after later incomplete services
 };
 
 // One cushion in the nirvana room. `neighbors` are indexes into the same list.
@@ -124,6 +117,21 @@ struct SpaLevelPlan {
   bool assistantAllow = false;
   // Zone <workman pos="x,y, ...">. A click here hires. Empty means the hire path is off.
   std::vector<gfx::PointF> workmen;
+  // <remainder_gong delay>, <nirvana_points>, <nirvana_for_pairs>, <time_bonus> from globals.
+  double gongDelay = 15;      // Ready clients auto-send after this many seconds
+  int nirvanaGood = 1;        // points added for a correct service
+  int nirvanaNeutral = 0;
+  int nirvanaBad = -2;
+  int pairsManna = 40;        // group bonus base when sending 2+ Ready clients
+  int pairsDelta = 50;        // extra per client beyond the first pair
+  double timeBonusWindow = 6; // manual gong within this many seconds of the oldest Ready
+  int timeBonusManna = 15;
+  int timeBonusDelta = 10;
+  int timeBonusMinClients = 2;
+  int meterFull = 10;         // purple / Ready threshold
+  float gongX = 86;           // scene TMainGong default (Bamboo); LevelScreen may overwrite
+  float gongY = 130;
+  bool hasGong = true;
 };
 
 // Door, exit and waiting points from a zone file. A missing tag leaves that point unset.
@@ -162,7 +170,7 @@ struct SpaSnapshot {
   int nirvana = 0;
   int selected = -1;
   struct Client {
-    std::string phase;  // scheduled, waiting, serving, departed, left
+    std::string phase;  // scheduled, waiting, serving, ready, departed, left
     int station = -1;
     double serveLeft = 0;
     int award = 0;
@@ -172,6 +180,9 @@ struct SpaSnapshot {
     bool shown = false;
     bool walking = false;
     double walkLeft = 0, walkDur = 0;
+    int meter = 0;
+    double readyLeft = 0;
+    int services = 0;
   };
   std::vector<Client> clients;
 };
@@ -215,10 +226,18 @@ class SpaSim {
   int nirvana() const { return nirvana_; }
   double time() const { return time_; }
   int unserved() const;
+  int readyCount() const;
+  // Minimum goals reached; Finish / day end still needed to resolve a win.
+  bool goalsMet() const;
   const SpaLevelPlan& plan() const { return plan_; }
 
-  // A click in scene pixels. True when it lands on a waiting client or a placed station (the scene should not also
-  // take it). Selecting a client, then a free matching station, assigns; a busy station stays busy. A wrong station
+  // OnGongDown: send every Ready client as one group. `manual` keeps the time_bonus path; timeout does not.
+  void gong(bool manual = true);
+  // DownClosedTimer / Finish: end the day as a win when goalsMet.
+  void finish();
+
+  // A click in scene pixels. True when it lands on a waiting client, a placed station, the gong, or Finish.
+  // Selecting a client, then a free matching station, assigns; a busy station stays busy. A wrong station
   // is not seated: same family spends incorrect_station and not_station, a different family spends not_type and
   // not_type_station. A waiting client is hit at the waiting spot, including while still walking there.
   bool press(float x, float y);
@@ -244,13 +263,13 @@ class SpaSim {
   bool restore(const SpaSnapshot& snap);
 
  private:
-  enum class Phase { Scheduled, Waiting, Serving, Departed, Left };
+  enum class Phase { Scheduled, Waiting, Serving, Ready, Departed, Left };
 
   struct ClientRun {
     Phase phase = Phase::Scheduled;
     int station = -1;
     double serveLeft = 0;
-    int award = 0;
+    int award = 0;  // pending karma for services not yet sent to Nirvana
     gfx::PointF pos{};
     gfx::PointF from{};
     gfx::PointF goal{};
@@ -263,6 +282,11 @@ class SpaSim {
     double patience = 20;  // correct_station, shortened by trauma and a refused seat
     bool traumaApplied = false;
     bool soothed = false;  // this visit already took the station's soother
+    int meter = 0;         // personal Nirvana meter
+    double readyLeft = 0;  // remainder_gong countdown while Ready
+    double wishGate = 0;   // earliest time a Waiting client may be seated again
+    int services = 0;      // completed services this visit
+    double readyAt = 0;    // clock time when this client became Ready
     int logX = 0;
     int logY = 0;
     bool hasLog = false;
@@ -282,6 +306,8 @@ class SpaSim {
   gfx::PointF arrivalPoint(std::size_t client) const;
   bool nearestClient(float x, float y, int& index) const;
   bool nearestStation(float x, float y, int& index) const;
+  bool nearGong(float x, float y) const;
+  bool nearFinish(float x, float y) const;
   void tryAssign(int client, int station);
   void applyStaffBonuses(std::size_t client, int station);
   void offerSoother(std::size_t client, int station);
@@ -297,6 +323,10 @@ class SpaSim {
   void postRoomMode(int rangeMode);
   void rebuildNirvanaRoom();
   void armPatience();
+  void armMeters();
+  void sendReady(bool manual);
+  void noteGoals();
+  void scoreDayEnd();
   static const char* phaseName(Phase phase);
 
   SpaLevelPlan plan_;
@@ -324,6 +354,7 @@ class SpaSim {
   int assistants_ = 0;
   int workerEpoch_ = 0;     // salary periods already crossed
   int assistantEpoch_ = 0;
+  bool goalsNoted_ = false;  // logged Finish-available once
   std::vector<char> soothers_;  // station index has had task_build_soothers
 };
 
