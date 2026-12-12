@@ -16,8 +16,13 @@
 // service time starts when the client is assigned, so a correct seat keeps the M4 timings. A finished client takes a
 // free seat from configs/nirvana_rooms/<location><level>.xml. Occupancy picks one of the EXE's twelve mode vectors
 // (this port uses the first vector of that band) and posts nirvana_mode_N when the step is above the music_range
-// mode. An unserved leave applies the archetype's loss_nirvana tip. Room sprites, workers, the drink bar, trauma
-// sprites and the CPP_* scene verbs are not simulated.
+// mode. An unserved leave applies the archetype's loss_nirvana tip. A click on the zone workman spot hires one
+// worker, then one assistant, paying their cost from the location purse rather than level karma. The worker
+// seats one waiting client per tick and adds the assist tip; the assistant adds mentoting. That seat builds
+// soothers (task_build_soothers, the scene building state) for sooters_cost, and the client gains effect_nirvana
+// plus sooters_station seconds. Salary comes out every time_salary seconds. start_count staff are not already
+// on the floor, so correct seats with nobody hired stay the same award. Station construction, platforms,
+// furniture, the drink bar, trauma sprites and the CPP_* scene verbs are not simulated.
 
 #include <functional>
 #include <optional>
@@ -35,6 +40,7 @@ struct SpaStation {
   int cell = 0;
   int clientTime = 10;   // globals station client_time, seconds
   int intakeManna = 0;   // globals station intake_manna
+  int sootersCost = 0;   // sooters_cost, paid from the location purse when a worker builds soothers
   float x = 0;
   float y = 0;
   bool placed = false;  // a scene platform supplied a click point
@@ -61,6 +67,10 @@ struct SpaClient {
   int drinkTip = 0;           // archetype positive water tip
   int drinkBonusPct = 0;      // globals drink_bonus bonus0, percent of the station award
   double drinkExtra = 0;      // archetype drink1, extra service seconds
+  int assistKarma = 0;        // positive assist, added when a hired worker helps
+  int mentorKarma = 0;        // positive mentoting (the config spells it that way)
+  int effectNirvana = 0;      // positive effect_nirvana, added when soothers land on this client
+  double sootersStation = 0;  // archetype sooters_station, extra patience seconds
 };
 
 // One cushion in the nirvana room. `neighbors` are indexes into the same list.
@@ -97,11 +107,29 @@ struct SpaLevelPlan {
   int nirvanaMusicLong = 20;
   // Seats from configs/nirvana_rooms/<location><level>.xml. Empty means the room path is off.
   std::vector<NirvanaSeat> nirvanaSeats;
+  // <manna> on the location. Hire and soother costs come out of this purse. Level karma is separate, so a hire
+  // does not change a 420 award. 0 means the config did not name a purse.
+  int purse = 0;
+  int workerCost = 0;
+  int workerSalary = 0;
+  int workerSalaryEvery = 0;  // time_salary, seconds between salary deductions
+  int workerStart = 0;        // location workmans start_count; logged, not placed on the floor
+  int workerMax = 0;          // level workman max_count when the level sets it, else the location max
+  bool workerAllow = false;   // level workman allow_employ
+  int assistantCost = 0;
+  int assistantSalary = 0;
+  int assistantSalaryEvery = 0;
+  int assistantStart = 0;
+  int assistantMax = 0;
+  bool assistantAllow = false;
+  // Zone <workman pos="x,y, ...">. A click here hires. Empty means the hire path is off.
+  std::vector<gfx::PointF> workmen;
 };
 
 // Door, exit and waiting points from a zone file. A missing tag leaves that point unset.
 struct ZoneLayout {
   std::vector<gfx::PointF> waiting;
+  std::vector<gfx::PointF> workmen;  // <workman pos="x,y, ...">
   gfx::PointF door{};
   gfx::PointF exitPoint{};
   bool hasDoor = false;
@@ -234,6 +262,7 @@ class SpaSim {
     double walkDur = 0;
     double patience = 20;  // correct_station, shortened by trauma and a refused seat
     bool traumaApplied = false;
+    bool soothed = false;  // this visit already took the station's soother
     int logX = 0;
     int logY = 0;
     bool hasLog = false;
@@ -254,6 +283,14 @@ class SpaSim {
   bool nearestClient(float x, float y, int& index) const;
   bool nearestStation(float x, float y, int& index) const;
   void tryAssign(int client, int station);
+  void applyStaffBonuses(std::size_t client, int station);
+  void offerSoother(std::size_t client, int station);
+  void workerHelp();
+  void paySalaries();
+  bool hireWorker();
+  bool hireAssistant();
+  bool nearStaff(float x, float y) const;
+  bool pressStaff(float x, float y);
   void applyTrauma(std::size_t client);
   void applyLossNirvana(std::size_t client);
   void enterNirvanaRoom(std::size_t client);
@@ -282,6 +319,12 @@ class SpaSim {
   int roomSeated_ = 0;      // finished clients sitting in the nirvana room
   int roomMode_ = 0;        // mode the current occupancy maps to, or 0 when the room is empty
   int roomPostedMode_ = 0;  // highest nirvana_mode_N the room has posted; retry does not play a lower one
+  int purse_ = 0;
+  int workers_ = 0;
+  int assistants_ = 0;
+  int workerEpoch_ = 0;     // salary periods already crossed
+  int assistantEpoch_ = 0;
+  std::vector<char> soothers_;  // station index has had task_build_soothers
 };
 
 }  // namespace choco::games::rachel

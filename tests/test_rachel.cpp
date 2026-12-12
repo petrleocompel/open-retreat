@@ -143,7 +143,8 @@ TEST_CASE("rachel spa: config, busy station, service, win, failure, retry, stop"
   CHECK(waiting[1].y == doctest::Approx(244));
 
   const games::rachel::ZoneLayout zone = games::rachel::readZoneLayout(
-      "<zones><door pos=\"750, 50\"/><exit pos=\"795,0\"/><waiting pos=\"382,230, 410,244\"/></zones>");
+      "<zones><door pos=\"750, 50\"/><exit pos=\"795,0\"/><waiting pos=\"382,230, 410,244\"/>"
+      "<workman pos=\"176,106, 176,106\"/></zones>");
   CHECK(zone.hasDoor);
   CHECK(zone.door.x == doctest::Approx(750));
   CHECK(zone.door.y == doctest::Approx(50));
@@ -151,6 +152,9 @@ TEST_CASE("rachel spa: config, busy station, service, win, failure, retry, stop"
   CHECK(zone.exitPoint.x == doctest::Approx(795));
   CHECK(zone.exitPoint.y == doctest::Approx(0));
   REQUIRE(zone.waiting.size() == 2);
+  REQUIRE(zone.workmen.size() == 2);
+  CHECK(zone.workmen[0].x == doctest::Approx(176));
+  CHECK(zone.workmen[0].y == doctest::Approx(106));
 
   games::rachel::SpaLevelPlan plan;
   plan.goals.clients = 2;
@@ -1098,6 +1102,142 @@ TEST_CASE("rachel spa: nirvana room xml, step modes and loss_nirvana") {
     higher = higher || line.find("[rachel] nirvana_room step=7/7 seats=11/40 vector=1,3,6,7") != std::string::npos;
   CHECK(higher);
   CHECK(band.nirvana() == 11);
+}
+
+TEST_CASE("rachel spa: a hired worker builds soothers and an assistant adds mentoting") {
+  const char* xml =
+      "<configs><globals>"
+      "<worker worker_cost=\"450\" salary=\"6\" time_salary=\"60\"/>"
+      "<assistant assistant_cost=\"450\" salary=\"6\" time_salary=\"60\"/>"
+      "<stations><station id=\"R4\" client_time=\"10\" intake_manna=\"12\" sooters_cost=\"240\"/>"
+      "<station id=\"R2\" client_time=\"10\" intake_manna=\"18\" sooters_cost=\"250\"/></stations>"
+      "<clients><housewife sooters_station=\"15\">"
+      "<tips><positive assist=\"1\" mentoting=\"1\" effect_nirvana=\"1\" water=\"6\"/></tips>"
+      "</housewife></clients>"
+      "</globals><locations><location id=\"location00\">"
+      "<manna value=\"4000\"/>"
+      "<workmans start_count=\"1\" max_count=\"4\"/>"
+      "<assistants start_count=\"1\" max_count=\"4\"/>"
+      "<start_stations><station type=\"R4\" cell=\"5\"/></start_stations>"
+      "<levels><level id=\"level00\"><day_time value=\"200\"/>"
+      "<workman max_count=\"3\" allow_employ=\"1\"/>"
+      "<assistant max_count=\"3\" allow_employ=\"1\"/>"
+      "<clients><client type=\"housewife\" arrive_time=\"5\" station=\"R4\">"
+      "<correct_station value=\"20\"/></client></clients>"
+      "<goals><client_nirvana value=\"3\"/><karma value=\"1000\"/></goals>"
+      "</level></levels></location></locations></configs>";
+
+  games::rachel::SpaLevelPlan plan = games::rachel::readSpaLevel(xml, "location00", "level00");
+  REQUIRE(plan.clients.size() == 1);
+  CHECK(plan.purse == 4000);
+  CHECK(plan.workerCost == 450);
+  CHECK(plan.workerSalary == 6);
+  CHECK(plan.workerSalaryEvery == 60);
+  CHECK(plan.workerStart == 1);
+  CHECK(plan.workerMax == 3);
+  CHECK(plan.workerAllow);
+  CHECK(plan.assistantCost == 450);
+  CHECK(plan.assistantMax == 3);
+  CHECK(plan.assistantAllow);
+  CHECK(plan.stations[0].sootersCost == 240);
+  CHECK(plan.clients[0].assistKarma == 1);
+  CHECK(plan.clients[0].mentorKarma == 1);
+  CHECK(plan.clients[0].effectNirvana == 1);
+  CHECK(plan.clients[0].sootersStation == doctest::Approx(15));
+  plan.waiting = {{10, 10}};
+  plan.workmen = {{400, 400}};
+
+  {
+    std::vector<std::string> lines;
+    games::rachel::SpaLevelPlan quiet = plan;
+    games::rachel::SpaSim sim(quiet, [&](const std::string& line) { lines.push_back(line); });
+    sim.placeStation("R4", 100, 100);
+    sim.start();
+    sim.tick(5);
+    CHECK(sim.press(10, 10));
+    CHECK(sim.press(100, 100));
+    sim.tick(10);
+    CHECK(sim.karma() == 120);
+    bool soother = false, assist = false;
+    for (const std::string& line : lines) {
+      soother = soother || line.find("[rachel] soother ") != std::string::npos;
+      assist = assist || line.find("[rachel] worker assist ") != std::string::npos;
+    }
+    CHECK_FALSE(soother);
+    CHECK_FALSE(assist);
+  }
+
+  {
+    std::vector<std::string> lines;
+    games::rachel::SpaSim sim(plan, [&](const std::string& line) { lines.push_back(line); });
+    sim.placeStation("R4", 100, 100);
+    sim.start();
+    sim.tick(0.05);
+    CHECK(sim.press(400, 400));
+    CHECK(sim.press(400, 400));
+    sim.tick(5);
+    sim.tick(10);
+    CHECK(sim.karma() == 123);
+    CHECK(sim.nirvana() == 1);
+    bool hireW = false, hireA = false, soother = false, assist = false, mentor = false, depart = false;
+    for (const std::string& line : lines) {
+      hireW = hireW || line.find("[rachel] worker hire cost=450 salary=6 time_salary=60 roster=1/3 purse=3550") != std::string::npos;
+      hireA = hireA || line.find("[rachel] assistant hire cost=450 salary=6 time_salary=60 roster=1/3 purse=3100") != std::string::npos;
+      soother = soother || line.find("[rachel] soother client 0 station R4 cost=240 purse=2860 particles=particles/client_soothers.lua effect_nirvana +1 sooters_station +15 building=task_build_soothers") != std::string::npos;
+      assist = assist || line.find("[rachel] worker assist client 0 station R4 karma +1") != std::string::npos;
+      mentor = mentor || line.find("[rachel] assistant mentoting client 0 station R4 karma +1") != std::string::npos;
+      depart = depart || line.find("[rachel] depart client 0 station R4 karma +123 = 123 nirvana 1/3") != std::string::npos;
+    }
+    CHECK(hireW);
+    CHECK(hireA);
+    CHECK(soother);
+    CHECK(assist);
+    CHECK(mentor);
+    CHECK(depart);
+  }
+
+  {
+    std::vector<std::string> lines;
+    games::rachel::SpaLevelPlan salaried = plan;
+    salaried.clients[0].arrive = 500;
+    games::rachel::SpaSim sim(salaried, [&](const std::string& line) { lines.push_back(line); });
+    sim.placeStation("R4", 100, 100);
+    sim.start();
+    CHECK(sim.press(400, 400));
+    CHECK(sim.press(400, 400));
+    sim.tick(60);
+    bool workerPay = false, assistantPay = false;
+    for (const std::string& line : lines) {
+      workerPay = workerPay || line.find("[rachel] worker salary -6 purse=3094") != std::string::npos;
+      assistantPay = assistantPay || line.find("[rachel] assistant salary -6 purse=3088") != std::string::npos;
+    }
+    CHECK(workerPay);
+    CHECK(assistantPay);
+    CHECK(sim.karma() == 0);
+  }
+
+  {
+    std::vector<std::string> lines;
+    games::rachel::SpaLevelPlan poor = plan;
+    poor.purse = 100;
+    poor.clients[0].arrive = 0;
+    games::rachel::SpaSim sim(poor, [&](const std::string& line) { lines.push_back(line); });
+    sim.placeStation("R4", 100, 100);
+    sim.start();
+    sim.tick(0.05);
+    CHECK(sim.press(400, 400));
+    CHECK(sim.press(10, 10));
+    CHECK(sim.press(100, 100));
+    sim.tick(10);
+    CHECK(sim.karma() == 120);
+    bool refused = false, hired = false;
+    for (const std::string& line : lines) {
+      refused = refused || line.find("[rachel] worker hire refused cost=450 purse=100") != std::string::npos;
+      hired = hired || line.find("[rachel] worker hire cost=") != std::string::npos;
+    }
+    CHECK(refused);
+    CHECK_FALSE(hired);
+  }
 }
 
 TEST_CASE("rachel audio: tokyo_mode_3 and tropical_mode_3 alias to mode 2") {

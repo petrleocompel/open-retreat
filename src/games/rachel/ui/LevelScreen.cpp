@@ -77,6 +77,7 @@ bool LevelScreen::open(const std::string& configXml, const std::string& location
     plan_.exitPoint = layout.exitPoint;
     plan_.hasDoor = layout.hasDoor;
     plan_.hasExit = layout.hasExit;
+    plan_.workmen = layout.workmen;
   } else {
     log("[rachel] level zones missing: " + plan_.zoneFile);
   }

@@ -54,6 +54,8 @@ std::vector<std::string> splitTypes(std::string_view text) {
 // finish before those clicks.
 constexpr float kWalkPxPerSec = 160.f;
 constexpr int kWalkLogPx = 40;
+// The zone workman point is a hire control. Wide enough for a scripted click, clear of the L1 stations.
+constexpr float kStaffRadius = 24.f;
 
 int rounded(float v) { return static_cast<int>(std::lround(v)); }
 
@@ -154,9 +156,15 @@ std::string wishText(const SpaClient& c) {
   return out;
 }
 
+struct StationTune {
+  int clientTime = 10;
+  int intake = 0;
+  int sootersCost = 0;
+};
+
 // Start stations stay on their config cells. Anything a client names, and the best-paying station of each family a
 // client names, goes on the next free platform (0..6). Bamboo Island level 1 names only its start stations.
-void placeCampaignStations(SpaLevelPlan& out, const std::map<std::string, std::pair<int, int>>& timing) {
+void placeCampaignStations(SpaLevelPlan& out, const std::map<std::string, StationTune>& timing) {
   if (!out.found) return;
   std::set<std::string> placed;
   bool used[7] = {};
@@ -179,8 +187,9 @@ void placeCampaignStations(SpaLevelPlan& out, const std::map<std::string, std::p
     SpaStation s;
     s.type = type;
     s.cell = cell;
-    s.clientTime = it->second.first;
-    s.intakeManna = it->second.second;
+    s.clientTime = it->second.clientTime;
+    s.intakeManna = it->second.intake;
+    s.sootersCost = it->second.sootersCost;
     out.stations.push_back(std::move(s));
     placed.insert(type);
   };
@@ -195,7 +204,7 @@ void placeCampaignStations(SpaLevelPlan& out, const std::map<std::string, std::p
     int award = -1;
     for (const auto& [id, tm] : timing) {
       if (id.size() < 2 || id[0] != prefix || placed.count(id)) continue;
-      const int got = tm.first * tm.second;
+      const int got = tm.clientTime * tm.intake;
       if (got > award) {
         award = got;
         pick = id;
@@ -226,13 +235,17 @@ SpaLevelPlan readSpaLevel(std::string_view xml, std::string_view locationId, std
     int smallTrauma = 0;
     int bigTrauma = 0;
     int water = 0;
+    int assist = 0;
+    int mentor = 0;
+    int effectNirvana = 0;
+    double sootersStation = 0;
     double drink1 = 0;
     double waitTrauma = 0;
     double waitHardTrauma = 0;
   };
   std::map<std::string, Archetype> archetypes;
   int drinkBonus0 = 0;
-  std::map<std::string, std::pair<int, int>> timing;  // type -> client_time, intake_manna
+  std::map<std::string, StationTune> timing;
   const auto readGlobals = [&](const pugi::xml_node& globals) {
     const pugi::xml_node music = childNamed(globals, "music");
     if (music) {
@@ -260,18 +273,49 @@ SpaLevelPlan readSpaLevel(std::string_view xml, std::string_view locationId, std
       a.notTypeStation = attrInt(neg, "not_type_station", 0);
       a.smallTrauma = attrInt(neg, "small_trauma", 0);
       a.bigTrauma = attrInt(neg, "big_trauma", 0);
-      a.water = attrInt(tips.child("positive"), "water", 0);
+      const pugi::xml_node pos = tips.child("positive");
+      a.water = attrInt(pos, "water", 0);
+      a.assist = attrInt(pos, "assist", 0);
+      a.mentor = attrInt(pos, "mentoting", 0);
+      a.effectNirvana = attrInt(pos, "effect_nirvana", 0);
+      a.sootersStation = kind.attribute("sooters_station").as_double(0);
       archetypes[kind.name()] = a;
+    }
+    const pugi::xml_node worker = childNamed(globals, "worker");
+    if (worker) {
+      out.workerCost = attrInt(worker, "worker_cost", out.workerCost);
+      out.workerSalary = attrInt(worker, "salary", out.workerSalary);
+      out.workerSalaryEvery = attrInt(worker, "time_salary", out.workerSalaryEvery);
+    }
+    const pugi::xml_node assistant = childNamed(globals, "assistant");
+    if (assistant) {
+      out.assistantCost = attrInt(assistant, "assistant_cost", out.assistantCost);
+      out.assistantSalary = attrInt(assistant, "salary", out.assistantSalary);
+      out.assistantSalaryEvery = attrInt(assistant, "time_salary", out.assistantSalaryEvery);
     }
     for (pugi::xml_node station = childNamed(globals, "stations").child("station"); station;
          station = station.next_sibling("station")) {
       const std::string id = station.attribute("id").value();
-      if (!id.empty()) timing[id] = {attrInt(station, "client_time", 10), attrInt(station, "intake_manna", 0)};
+      if (id.empty()) continue;
+      StationTune tune;
+      tune.clientTime = attrInt(station, "client_time", 10);
+      tune.intake = attrInt(station, "intake_manna", 0);
+      tune.sootersCost = attrInt(station, "sooters_cost", 0);
+      timing[id] = tune;
     }
   };
   const auto readLocation = [&](const pugi::xml_node& loc) {
     if (loc.attribute("id").value() != locationId) return;
     out.zoneFile = loc.child("zones").attribute("file").value();
+    if (const pugi::xml_node manna = loc.child("manna")) out.purse = attrInt(manna, "value", out.purse);
+    if (const pugi::xml_node crew = childNamed(loc, "workmans")) {
+      out.workerStart = attrInt(crew, "start_count", out.workerStart);
+      out.workerMax = attrInt(crew, "max_count", out.workerMax);
+    }
+    if (const pugi::xml_node crew = childNamed(loc, "assistants")) {
+      out.assistantStart = attrInt(crew, "start_count", out.assistantStart);
+      out.assistantMax = attrInt(crew, "max_count", out.assistantMax);
+    }
     for (pugi::xml_node station = childNamed(loc, "start_stations").child("station"); station;
          station = station.next_sibling("station")) {
       SpaStation s;
@@ -279,14 +323,23 @@ SpaLevelPlan readSpaLevel(std::string_view xml, std::string_view locationId, std
       s.cell = attrInt(station, "cell", 0);
       const auto it = timing.find(s.type);
       if (it != timing.end()) {
-        s.clientTime = it->second.first;
-        s.intakeManna = it->second.second;
+        s.clientTime = it->second.clientTime;
+        s.intakeManna = it->second.intake;
+        s.sootersCost = it->second.sootersCost;
       }
       if (!s.type.empty()) out.stations.push_back(std::move(s));
     }
     for (pugi::xml_node level = loc.child("levels").child("level"); level; level = level.next_sibling("level")) {
       if (level.attribute("id").value() != levelId) continue;
       out.daySeconds = level.child("day_time").attribute("value").as_double(0);
+      if (const pugi::xml_node crew = childNamed(level, "workman")) {
+        if (!crew.attribute("max_count").empty()) out.workerMax = attrInt(crew, "max_count", out.workerMax);
+        out.workerAllow = attrInt(crew, "allow_employ", 0) != 0;
+      }
+      if (const pugi::xml_node crew = childNamed(level, "assistant")) {
+        if (!crew.attribute("max_count").empty()) out.assistantMax = attrInt(crew, "max_count", out.assistantMax);
+        out.assistantAllow = attrInt(crew, "allow_employ", 0) != 0;
+      }
       for (pugi::xml_node client = level.child("clients").child("client"); client; client = client.next_sibling("client")) {
         SpaClient c;
         c.arrive = client.attribute("arrive_time").as_double(0);
@@ -310,6 +363,10 @@ SpaLevelPlan readSpaLevel(std::string_view xml, std::string_view locationId, std
           c.waitHardTrauma = a.waitHardTrauma;
           c.drinkTip = a.water;
           c.drinkExtra = a.drink1;
+          c.assistKarma = a.assist;
+          c.mentorKarma = a.mentor;
+          c.effectNirvana = a.effectNirvana;
+          c.sootersStation = a.sootersStation;
         }
         out.clients.push_back(std::move(c));
       }
@@ -353,6 +410,10 @@ ZoneLayout readZoneLayout(std::string_view zoneXml) {
       takePoint(n, out.door, out.hasDoor);
     } else if (std::strcmp(n.name(), "exit") == 0) {
       takePoint(n, out.exitPoint, out.hasExit);
+    } else if (std::strcmp(n.name(), "workman") == 0) {
+      const std::vector<double> nums = parseNumbers(n.attribute("pos").value());
+      for (std::size_t i = 0; i + 1 < nums.size(); i += 2)
+        out.workmen.push_back({static_cast<float>(nums[i]), static_cast<float>(nums[i + 1])});
     }
     for (pugi::xml_node c = n.first_child(); c; c = c.next_sibling()) self(self, c);
   };
@@ -410,7 +471,7 @@ std::vector<NirvanaSeat> readNirvanaRoom(std::string_view xml) {
 
 SpaSim::SpaSim(SpaLevelPlan plan, std::function<void(const std::string&)> log, std::function<void(const std::string&)> cue)
     : plan_(std::move(plan)), log_(std::move(log)), cue_(std::move(cue)), runs_(plan_.clients.size()),
-      occupant_(plan_.stations.size(), -1) {
+      occupant_(plan_.stations.size(), -1), purse_(plan_.purse), soothers_(plan_.stations.size(), 0) {
   armPatience();
 }
 
@@ -560,6 +621,17 @@ void SpaSim::start() {
   playing_ = true;
   time_ = 0;
   note("[rachel] clock started");
+  if (plan_.workerCost || plan_.assistantCost || plan_.purse || plan_.workerAllow || plan_.assistantAllow ||
+      plan_.workerMax || plan_.assistantMax) {
+    char buf[320];
+    std::snprintf(buf, sizeof buf,
+                  "[rachel] staff worker cost=%d salary=%d time_salary=%d start=%d max=%d allow=%d "
+                  "assistant cost=%d salary=%d time_salary=%d start=%d max=%d allow=%d purse=%d",
+                  plan_.workerCost, plan_.workerSalary, plan_.workerSalaryEvery, plan_.workerStart, plan_.workerMax,
+                  plan_.workerAllow ? 1 : 0, plan_.assistantCost, plan_.assistantSalary, plan_.assistantSalaryEvery,
+                  plan_.assistantStart, plan_.assistantMax, plan_.assistantAllow ? 1 : 0, purse_);
+    note(buf);
+  }
   for (const SpaStation& s : plan_.stations) {
     if (!s.placed) continue;
     char buf[80];
@@ -590,6 +662,12 @@ void SpaSim::retry() {
   nirvana_ = 0;
   roomSeated_ = 0;
   roomMode_ = 0;
+  workers_ = 0;
+  assistants_ = 0;
+  purse_ = plan_.purse;
+  workerEpoch_ = 0;
+  assistantEpoch_ = 0;
+  std::fill(soothers_.begin(), soothers_.end(), 0);
   time_ = 0;
   end_ = SpaEnd::None;
   endFresh_ = false;
@@ -768,7 +846,10 @@ void SpaSim::tick(double dtSeconds) {
   if (!playing_ || stopped_ || end_ != SpaEnd::None) return;
   if (dtSeconds < 0) dtSeconds = 0;
   time_ += dtSeconds;
+  paySalaries();
   arriveAndWait();
+  if (!playing_) return;
+  workerHelp();
   if (!playing_) return;
   advanceWalks(dtSeconds);
   if (!playing_) return;
@@ -820,7 +901,7 @@ bool SpaSim::nearestStation(float x, float y, int& index) const {
 bool SpaSim::hotspot(float x, float y) const {
   if (!playing_ && end_ == SpaEnd::None) return false;
   int unused = 0;
-  return nearestClient(x, y, unused) || nearestStation(x, y, unused);
+  return nearStaff(x, y) || nearestClient(x, y, unused) || nearestStation(x, y, unused);
 }
 
 void SpaSim::tryAssign(int client, int station) {
@@ -872,6 +953,7 @@ void SpaSim::tryAssign(int client, int station) {
   r.award = base + extra;
   occupant_[static_cast<std::size_t>(station)] = client;
   selected_ = -1;
+  applyStaffBonuses(static_cast<std::size_t>(client), station);
   if (s.placed) beginWalk(static_cast<std::size_t>(client), {s.x, s.y});
   if (c.wantsDrink && (extra != 0 || extraTime > 0)) {
     note("[rachel] drinks client " + std::to_string(client) + " water +" + std::to_string(c.drinkTip) + " bonus" +
@@ -1138,8 +1220,174 @@ bool SpaSim::restore(const SpaSnapshot& snap) {
   return true;
 }
 
+bool SpaSim::nearStaff(float x, float y) const {
+  const float r2 = kStaffRadius * kStaffRadius;
+  for (const gfx::PointF& p : plan_.workmen) {
+    const float dx = x - p.x, dy = y - p.y;
+    if (dx * dx + dy * dy <= r2) return true;
+  }
+  return false;
+}
+
+bool SpaSim::hireWorker() {
+  if (!plan_.workerAllow) {
+    note("[rachel] worker hire refused allow=0");
+    return false;
+  }
+  if (plan_.workerMax <= 0 || workers_ >= plan_.workerMax) {
+    note("[rachel] worker hire refused roster=" + std::to_string(workers_) + "/" + std::to_string(plan_.workerMax));
+    return false;
+  }
+  if (purse_ < plan_.workerCost) {
+    note("[rachel] worker hire refused cost=" + std::to_string(plan_.workerCost) + " purse=" + std::to_string(purse_));
+    return false;
+  }
+  purse_ -= plan_.workerCost;
+  ++workers_;
+  char buf[160];
+  std::snprintf(buf, sizeof buf, "[rachel] worker hire cost=%d salary=%d time_salary=%d roster=%d/%d purse=%d",
+                plan_.workerCost, plan_.workerSalary, plan_.workerSalaryEvery, workers_, plan_.workerMax, purse_);
+  note(buf);
+  return true;
+}
+
+bool SpaSim::hireAssistant() {
+  if (!plan_.assistantAllow) {
+    note("[rachel] assistant hire refused allow=0");
+    return false;
+  }
+  if (plan_.assistantMax <= 0 || assistants_ >= plan_.assistantMax) {
+    note("[rachel] assistant hire refused roster=" + std::to_string(assistants_) + "/" +
+         std::to_string(plan_.assistantMax));
+    return false;
+  }
+  if (purse_ < plan_.assistantCost) {
+    note("[rachel] assistant hire refused cost=" + std::to_string(plan_.assistantCost) + " purse=" +
+         std::to_string(purse_));
+    return false;
+  }
+  purse_ -= plan_.assistantCost;
+  ++assistants_;
+  char buf[180];
+  std::snprintf(buf, sizeof buf, "[rachel] assistant hire cost=%d salary=%d time_salary=%d roster=%d/%d purse=%d",
+                plan_.assistantCost, plan_.assistantSalary, plan_.assistantSalaryEvery, assistants_, plan_.assistantMax,
+                purse_);
+  note(buf);
+  return true;
+}
+
+bool SpaSim::pressStaff(float x, float y) {
+  if (!nearStaff(x, y)) return false;
+  // The first click sends a worker. The next sends an assistant. Both stay hired for the rest of the day.
+  if (workers_ < 1) {
+    hireWorker();
+    return true;
+  }
+  if (assistants_ < 1) {
+    hireAssistant();
+    return true;
+  }
+  note("[rachel] staff full worker=" + std::to_string(workers_) + "/" + std::to_string(plan_.workerMax) +
+       " assistant=" + std::to_string(assistants_) + "/" + std::to_string(plan_.assistantMax));
+  return true;
+}
+
+void SpaSim::paySalaries() {
+  const auto pay = [&](int count, int salary, int every, int& epoch, const char* who) {
+    if (every <= 0) return;
+    const int due = static_cast<int>(std::floor(time_ / static_cast<double>(every)));
+    if (due <= epoch) return;
+    const int steps = due - epoch;
+    epoch = due;
+    if (count <= 0 || salary == 0) return;
+    const int cost = salary * count * steps;
+    purse_ -= cost;
+    char buf[120];
+    std::snprintf(buf, sizeof buf, "[rachel] %s salary -%d purse=%d", who, cost, purse_);
+    note(buf);
+  };
+  pay(workers_, plan_.workerSalary, plan_.workerSalaryEvery, workerEpoch_, "worker");
+  pay(assistants_, plan_.assistantSalary, plan_.assistantSalaryEvery, assistantEpoch_, "assistant");
+}
+
+void SpaSim::offerSoother(std::size_t client, int station) {
+  if (workers_ <= 0 || client >= runs_.size() || station < 0) return;
+  if (static_cast<std::size_t>(station) >= plan_.stations.size()) return;
+  ClientRun& r = runs_[client];
+  if (r.soothed) return;
+  const SpaStation& s = plan_.stations[static_cast<std::size_t>(station)];
+  const bool already = soothers_[static_cast<std::size_t>(station)] != 0;
+  int paid = 0;
+  if (!already) {
+    if (purse_ < s.sootersCost) {
+      char buf[120];
+      std::snprintf(buf, sizeof buf, "[rachel] soother refused station %s cost=%d purse=%d", s.type.c_str(),
+                    s.sootersCost, purse_);
+      note(buf);
+      return;
+    }
+    paid = s.sootersCost;
+    purse_ -= paid;
+    soothers_[static_cast<std::size_t>(station)] = 1;
+  }
+  r.soothed = true;
+  const SpaClient& c = plan_.clients[client];
+  r.award += c.effectNirvana;
+  if (c.sootersStation > 0) r.patience += c.sootersStation;
+  char buf[280];
+  std::snprintf(buf, sizeof buf,
+                "[rachel] soother client %zu station %s cost=%d purse=%d particles=particles/client_soothers.lua "
+                "effect_nirvana +%d sooters_station +%s%s",
+                client, s.type.c_str(), paid, purse_, c.effectNirvana, secs(c.sootersStation).c_str(),
+                already ? "" : " building=task_build_soothers");
+  note(buf);
+}
+
+void SpaSim::applyStaffBonuses(std::size_t client, int station) {
+  if (client >= runs_.size() || station < 0) return;
+  if (static_cast<std::size_t>(station) >= plan_.stations.size()) return;
+  ClientRun& r = runs_[client];
+  const SpaClient& c = plan_.clients[client];
+  const std::string& type = plan_.stations[static_cast<std::size_t>(station)].type;
+  if (workers_ > 0) offerSoother(client, station);
+  if (workers_ > 0 && c.assistKarma != 0) {
+    r.award += c.assistKarma;
+    note("[rachel] worker assist client " + std::to_string(client) + " station " + type + " karma +" +
+         std::to_string(c.assistKarma));
+  }
+  if (assistants_ > 0 && c.mentorKarma != 0) {
+    r.award += c.mentorKarma;
+    note("[rachel] assistant mentoting client " + std::to_string(client) + " station " + type + " karma +" +
+         std::to_string(c.mentorKarma));
+  }
+}
+
+void SpaSim::workerHelp() {
+  if (!playing_ || workers_ <= 0) return;
+  for (std::size_t i = 0; i < runs_.size(); ++i) {
+    if (runs_[i].phase != Phase::Waiting) continue;
+    int best = -1;
+    int bestPay = -1;
+    for (std::size_t s = 0; s < plan_.stations.size(); ++s) {
+      const SpaStation& st = plan_.stations[s];
+      if (!st.placed || occupant_[s] >= 0) continue;
+      if (!clientWants(plan_.clients[i], st.type)) continue;
+      const int pay = st.intakeManna * st.clientTime;
+      if (pay > bestPay) {
+        bestPay = pay;
+        best = static_cast<int>(s);
+      }
+    }
+    if (best >= 0) {
+      tryAssign(static_cast<int>(i), best);
+      return;
+    }
+  }
+}
+
 bool SpaSim::press(float x, float y) {
   if (!playing_) return false;
+  if (pressStaff(x, y)) return true;
   int client = -1, station = -1;
   const bool onClient = nearestClient(x, y, client);
   const bool onStation = nearestStation(x, y, station);
