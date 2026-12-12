@@ -12,6 +12,9 @@
 #ifdef CHOCO_GAME_GREATCC
 #include "games/greatcc/GreatCCModule.h"
 #endif
+#ifdef CHOCO_GAME_RACHEL
+#include "games/rachel/RachelModule.h"
+#endif
 
 namespace choco::games {
 
@@ -26,6 +29,9 @@ const std::vector<const script::GameModule *> &modules() {
 #endif
 #ifdef CHOCO_GAME_GREATCC
       &greatcc::module(),
+#endif
+#ifdef CHOCO_GAME_RACHEL
+      &rachel::module(),
 #endif
   };
   return list;

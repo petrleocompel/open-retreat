@@ -1,3 +1,9 @@
+> **Fork notice.** This checkout is a fork of [open-conche/OpenConche](https://github.com/open-conche/OpenConche)
+> that adds **Rachel's Retreat** support (`src/games/rachel/`, CMake option `CHOCO_GAME_RACHEL`, default ON).
+> It keeps upstream's code, attribution and MIT licence ([LICENSE](LICENSE), "The OpenConche Authors"). The
+> fork-specific build, run and porting notes live outside the engine tree, in the parent project's `port/` folder
+> (`port/README.md`, `port/BUILD.md`). Everything below is upstream's README.
+
 # OpenConche — a new engine for the Chocolatier games
 
 [![Latest release](https://img.shields.io/github/v/release/open-conche/OpenConche)](https://github.com/open-conche/OpenConche/releases/latest)

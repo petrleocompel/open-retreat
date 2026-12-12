@@ -1,0 +1,165 @@
+name	kind	args	returns	alias	evidence	note
+# Rachel's Retreat (iWin, Playground SDK 5.0.3). alias: '=' the engine core binds the same name; '@native' implemented in src/games/rachel; '@window' a game window type (placeholder until its class exists); '-' nothing binds it yet (a logged stub). kind 'particle' names live in the particle scripts' own Lua state (gamepiece/*.lua) and never get a main-state stub; 'global' names are variables the scripts read before setting.
+# Rows up to '# extras' are the 145 globals the shipped Lua reads and never sets (port/probe/rachel-undefined-globals.tsv: read count and first file:line in evidence). Facts are F unless the note says I or U (docs/re conventions).
+AddItem	function	string list, string text		-	1 reads, first scripts/chooseplayer.lua:37	not on the M2 path; a logged stub.
+Allocate	particle			-	18 reads, first gamepiece/particle.lua:2	particle-script state (embedded Lua 5.1 particles.lua), not the main state.
+Anim	particle			-	6 reads, first gamepiece/particle.lua:25	particle-script state (embedded Lua 5.1 particles.lua), not the main state.
+Bitmap	constructor	table		=	102 reads, first scripts/askplayagain.lua:7	SDK window type with a built-in engine class.
+CMutantButton	constructor	table		@window	6 reads, first scripts/chooseplayer.lua:254	game window type; placeholder in M2.
+CPP_GameMessage	function			-	3 reads, first scripts/def_face_fight.lua:117	not on the M2 path; a logged stub.
+CPP_PlaySound	function			-	2 reads, first scripts/def_face_fight.lua:126	not on the M2 path; a logged stub.
+CPP_SetMovePoint	function			-	1 reads, first scripts/def_face_fight.lua:230	not on the M2 path; a logged stub.
+CPP_SetMovePointByObj	function			-	1 reads, first scripts/def_face_fight.lua:353	not on the M2 path; a logged stub.
+CPP_SetPos	function			-	1 reads, first scripts/def_face_fight.lua:352	not on the M2 path; a logged stub.
+CPP_SetPosAs	function			-	2 reads, first scripts/def_face_fight.lua:65	not on the M2 path; a logged stub.
+CPP_SetScore	function			-	1 reads, first scripts/def_face_fight.lua:145	not on the M2 path; a logged stub.
+CPP_SetState	function			-	12 reads, first scripts/def_face_fight.lua:66	not on the M2 path; a logged stub.
+CPP_SetStateHook	function			-	3 reads, first scripts/def_face_fight.lua:77	not on the M2 path; a logged stub.
+CPP_SetText	function			-	2 reads, first scripts/def_face_fight.lua:92	not on the M2 path; a logged stub.
+CPP_SetTimer	function			-	7 reads, first scripts/def_face_fight.lua:82	not on the M2 path; a logged stub.
+CheckUsers	function			-	2 reads, first scripts/mainmenu.lua:26	dead Playground sample code (scripts/mainmenu.lua, game.lua, buttons.lua): nothing defines it, I.
+CreateNamedMessage	function	number type, string name	message	=	3 reads, first scripts/buttons.lua:42	real in the engine core after boot (GAP-M2 6.1).
+CreateNewUser	function	string name		=	1 reads, first scripts/chooseplayer.lua:278	real in the engine core after boot (GAP-M2 6.1).
+CreateParticles	particle			-	9 reads, first gamepiece/particle.lua:28	particle-script state (embedded Lua 5.1 particles.lua), not the main state.
+CreditsWindow	constructor	table		=	1 reads, first scripts/credits.lua:79	SDK window type with a built-in engine class.
+CustomTextEdit	constructor	table		@window	1 reads, first scripts/entername.lua:92	TCustomTextEdit (EXE 0x3790dc: clearinitial, enterok); src/games/rachel/ui/RachelTextEdit.
+DebugOut	function	string		=	4 reads, first scripts/chooseplayer.lua:3	real in the engine core after boot (GAP-M2 6.1).
+DeleteItem	function	string list, number index		-	1 reads, first scripts/chooseplayer.lua:21	not on the M2 path; a logged stub.
+DeleteUser	function	number index		=	1 reads, first scripts/chooseplayer.lua:309	real in the engine core after boot (GAP-M2 6.1).
+DisabledButton	function	string name, bool disabled		@native	6 reads, first scripts/chooseplayer.lua:6; EXE 0x378f30 (#state DisabledButton isDisabled, button class)	Rachel button class: the disabled look (alpha 0.25 like the scene buttons, I) and no input; entername.lua, chooseplayer.lua.
+FirtsDelay	global			-	1 reads, first scripts/def_face_fight.lua:368	a variable read before it is set (nil is the scripts' default).
+FlashWindow	constructor	table		@window	1 reads, first scripts/flashwindow.lua:4	game window type; placeholder in M2.
+GameWindow	constructor	table		@window	2 reads, first scripts/game.lua:16	the native game root (screen stack, the menu scene); src/games/rachel/ui/GameWindow.
+GetButtonToggleState	function	string name	bool	=	1 reads, first scripts/hiscoresubmit.lua:281	real in the engine core after boot (GAP-M2 6.1).
+GetConfig	function	string key, string default	string	=	2 reads, first scripts/credits.lua:107	real in the engine core after boot (GAP-M2 6.1).
+GetCurrentUser	function		number	=	1 reads, first scripts/chooseplayer.lua:39	real in the engine core after boot (GAP-M2 6.1).
+GetLabel	function	string name	string	=	13 reads, first scripts/entername.lua:125	real in the engine core after boot (GAP-M2 6.1).
+GetNumUsers	function		number	=	1 reads, first scripts/chooseplayer.lua:22	real in the engine core after boot (GAP-M2 6.1).
+GetSelectedItem	function	string list	number	-	2 reads, first scripts/chooseplayer.lua:304	not on the M2 path; a logged stub.
+GetState	function		number	-	1 reads, first scripts/hiscore.lua:90	not on the M2 path; a logged stub.
+GetUserName	function	number index	string	=	2 reads, first scripts/chooseplayer.lua:37	real in the engine core after boot (GAP-M2 6.1).
+HiscoreWindow	constructor	table		@window	1 reads, first scripts/hiscore.lua:137	game window type; placeholder in M2.
+InitBuyLocationDialog0	function			-	1 reads, first scripts/buy_location_dialog0.lua:175	not on the M2 path; a logged stub.
+InitBuyLocationDialog1	function			-	1 reads, first scripts/buy_location_dialog1.lua:196	not on the M2 path; a logged stub.
+InitHiScoreWindow	function			-	1 reads, first scripts/hi_score_dialog.lua:149	not on the M2 path; a logged stub.
+InitOpenNewRetreatDialog	function			-	1 reads, first scripts/open_new_retreat.lua:138	not on the M2 path; a logged stub.
+InitPreLevelWindow	function			-	1 reads, first scripts/pre_level_dialog.lua:224	not on the M2 path; a logged stub.
+IsEnabled	function	string key	bool	=	6 reads, first scripts/hiscore.lua:91	real in the engine core after boot (GAP-M2 6.1).
+IsNameInUse	function	string name	bool	=	1 reads, first scripts/entername.lua:137	real in the engine core after boot (GAP-M2 6.1).
+IsWindowExists	function	string name	bool	@native	4 reads, first scripts/fail_level_dialog.lua:23; EXE 0x3795b8 (natives after the AddWindowType list)	a window of that name anywhere in the modal chain; ok.lua's shadow test.
+LaunchPrivacyPolicy	function			-	2 reads, first scripts/hiscoreinfo.lua:47	not on the M2 path; a logged stub.
+LetsGoButtonDown	function			-	1 reads, first scripts/buttons.lua:169	dead Playground sample code (scripts/mainmenu.lua, game.lua, buttons.lua): nothing defines it, I.
+ListBox	constructor	table		@window	1 reads, first scripts/chooseplayer.lua:187	game window type; placeholder in M2.
+LoaderReset	function			@native	1 reads, first scripts/mainloop.lua:2; EXE 0x31a034 (SDK 5 TAssetLoader)	M2: no-op (the asset loader is not modelled).
+MMPlayerChoices	function			@native	2 reads, first scripts/chooseplayer.lua:245; EXE 0x381284 (MMPlayerChoices username title)	refreshes the menu scene's username text from the current user.
+MainMenuButtonFont	global			-	10 reads, first scripts/game_editor/object_cheat_dialog.lua:50	a variable read before it is set (nil is the scripts' default).
+MediumDialog	global			-	1 reads, first scripts/okbox.lua:24	a variable read before it is set (nil is the scripts' default).
+NotCreateShadow	global			-	4 reads, first scripts/fail_level_dialog.lua:23	a variable read before it is set (nil is the scripts' default).
+OnButton2Down	function			-	1 reads, first scripts/buttons.lua:110	dead Playground sample code (scripts/mainmenu.lua, game.lua, buttons.lua): nothing defines it, I.
+OnButton3Down	function			-	1 reads, first scripts/buttons.lua:122	dead Playground sample code (scripts/mainmenu.lua, game.lua, buttons.lua): nothing defines it, I.
+OnButtonBackToDoorsDown	function			-	2 reads, first scripts/askplayagain.lua:45	not on the M2 path; a logged stub.
+OnButtonNextDown	function			-	1 reads, first scripts/buttons.lua:274	dead Playground sample code (scripts/mainmenu.lua, game.lua, buttons.lua): nothing defines it, I.
+OnButtonPrevDown	function			-	1 reads, first scripts/buttons.lua:290	dead Playground sample code (scripts/mainmenu.lua, game.lua, buttons.lua): nothing defines it, I.
+OnButtonSearchDown	function			-	1 reads, first scripts/buttons.lua:242	dead Playground sample code (scripts/mainmenu.lua, game.lua, buttons.lua): nothing defines it, I.
+OnBuyRetreatButton	function			-	1 reads, first scripts/buy_location_dialog1.lua:189	not on the M2 path; a logged stub.
+OnContGame	function			-	1 reads, first scripts/newgame.lua:65	not on the M2 path; a logged stub.
+OnExit	function			-	3 reads, first scripts/fail_level_dialog.lua:194	not on the M2 path; a logged stub.
+OnNewGame	function			-	1 reads, first scripts/newgame.lua:53	not on the M2 path; a logged stub.
+OnNextLevel	function			-	2 reads, first scripts/next_level_dialog.lua:60	not on the M2 path; a logged stub.
+OnNoTimeYesButton	function			-	1 reads, first scripts/timeover.lua:40	not on the M2 path; a logged stub.
+OnOutOfTimeOkButton	function			-	1 reads, first scripts/timeover.lua:18	not on the M2 path; a logged stub.
+OnPause	function			-	2 reads, first scripts/buttons.lua:150	dead Playground sample code (scripts/mainmenu.lua, game.lua, buttons.lua): nothing defines it, I.
+OnResumeGame	function			-	1 reads, first scripts/pause.lua:88	not on the M2 path; a logged stub.
+OnRetry	function			-	6 reads, first scripts/fail_level_dialog.lua:206	not on the M2 path; a logged stub.
+OnStartSetButtonDown	function			-	1 reads, first scripts/buttons.lua:258	dead Playground sample code (scripts/mainmenu.lua, game.lua, buttons.lua): nothing defines it, I.
+OnToMap	function			-	2 reads, first scripts/buy_location_dialog0.lua:168	not on the M2 path; a logged stub.
+OptionsWindow	constructor	table		=	1 reads, first scripts/options.lua:51	SDK window type with a built-in engine class.
+PlayAgain	function			-	1 reads, first scripts/askplayagain.lua:31	not on the M2 path; a logged stub.
+PlayConfirmSound	function			-	1 reads, first scripts/askplayagain.lua:57	not on the M2 path; a logged stub.
+PostMessage	function	message		=	3 reads, first scripts/buttons.lua:42	real in the engine core after boot (GAP-M2 6.1).
+Random	function	number lo, number hi	number	-	2 reads, first scripts/def_face_fight.lua:30	not on the M2 path; a logged stub.
+ReturnFocus	function			-	1 reads, first scripts/itemscollected.lua:32	not on the M2 path; a logged stub.
+ReturnToMainMenu	function			-	2 reads, first scripts/hi_score_dialog.lua:131	not on the M2 path; a logged stub.
+ReturnToMap	function			-	1 reads, first scripts/pause.lua:176	not on the M2 path; a logged stub.
+SaveGame	function			-	1 reads, first scripts/buttons.lua:40	dead Playground sample code (scripts/mainmenu.lua, game.lua, buttons.lua): nothing defines it, I.
+SceneObjectSelectState	function			-	5 reads, first scripts/game_editor/object_cheat_dialog.lua:162	not on the M2 path; a logged stub.
+SceneObjectSetState	function			-	1 reads, first scripts/game_editor/object_cheat_dialog.lua:126	not on the M2 path; a logged stub.
+ScoreAvailable	function		bool	-	1 reads, first scripts/hiscore.lua:113	not on the M2 path; a logged stub.
+ScriptDump	function			-	1 reads, first scripts/def_face_fight.lua:75	not on the M2 path; a logged stub.
+SearchDone	function			-	1 reads, first scripts/itemscollected.lua:31	not on the M2 path; a logged stub.
+SendGameMessage	function			-	1 reads, first scripts/buttons.lua:151	dead Playground sample code (scripts/mainmenu.lua, game.lua, buttons.lua): nothing defines it, I.
+SetAlpha	function	string name, number alpha		@native	25 reads, first scripts/buy_location_dialog0.lua:177; EXE 0x3795ac (Rachel registers its own)	alpha 0..1 (entername.lua and ok.lua pass 0.5 for the shadow), unlike the Chocolatier 0..255 native.
+SetBlendMode	particle			-	6 reads, first gamepiece/particle.lua:7	particle-script state (embedded Lua 5.1 particles.lua), not the main state.
+SetButtonToggleState	function	string name, bool on		=	1 reads, first scripts/hiscoresubmit.lua:341	real in the engine core after boot (GAP-M2 6.1).
+SetCurrentClientToDoStateWithStr	function			-	1 reads, first scripts/game_editor/object_cheat_dialog.lua:60	not on the M2 path; a logged stub.
+SetCurrentGameMode	function	number mode		=	1 reads, first scripts/mainmenu.lua:43	real in the engine core after boot (GAP-M2 6.1).
+SetGameSpeed	function			-	1 reads, first scripts/game_editor/set_game_speed_dialog.lua:60	not on the M2 path; a logged stub.
+SetLabel	function	string name, string text		=	1 reads, first scripts/entername.lua:130	real in the engine core after boot (GAP-M2 6.1).
+SetNumParticles	particle			-	6 reads, first gamepiece/particle.lua:9	particle-script state (embedded Lua 5.1 particles.lua), not the main state.
+SetSelectedItem	function	string list, number index		-	1 reads, first scripts/chooseplayer.lua:39	not on the M2 path; a logged stub.
+SetStateToScene	function	string window, string object, string state		-	2 reads, first scripts/chooseplayer.lua:10	not on the M2 path; a logged stub.
+SetTexture	particle			-	6 reads, first gamepiece/particle.lua:6	particle-script state (embedded Lua 5.1 particles.lua), not the main state.
+SetUnderlineDistance	function	string name, number distance		-	1 reads, first scripts/pause.lua:222	not on the M2 path; a logged stub.
+SetWindowVisible	function	string name, bool visible		@native	37 reads, first scripts/help.lua:8; 37 calls in the dialogs; EXE TCustomTextEdit names enterok	Window::setShown on the named window in the modal chain.
+SkipAllowed	global			-	1 reads, first scripts/pause.lua:27	a variable read before it is set (nil is the scripts' default).
+SkipRoom	function			-	2 reads, first scripts/buttons.lua:226	dead Playground sample code (scripts/mainmenu.lua, game.lua, buttons.lua): nothing defines it, I.
+Slider	constructor	table		=	1 reads, first scripts/chooseplayer.lua:199	SDK window type with a built-in engine class.
+SoundEvent	function	string event, number		=	28 reads, first scripts/buy_location_dialog0.lua:167	real in the engine core after boot (GAP-M2 6.1).
+SoundSlider	constructor	table		@window	2 reads, first scripts/options.lua:153	game window type; placeholder in M2.
+SubmitToServer	function			-	1 reads, first scripts/hiscoresubmit.lua:282	not on the M2 path; a logged stub.
+TResultWindow	constructor	table		@window	1 reads, first scripts/result_scene_window.lua:30	game window type; placeholder in M2.
+TSceneWindow	constructor	table		@window	4 reads, first scripts/buy_location_dialog0.lua:31	game window type; placeholder in M2.
+Text	constructor	table		=	184 reads, first scripts/askplayagain.lua:14	SDK window type with a built-in engine class.
+TextEdit	constructor	table		=	7 reads, first scripts/game_editor/object_cheat_dialog.lua:31	SDK window type with a built-in engine class.
+Vec2	particle			-	30 reads, first gamepiece/particle.lua:11	particle-script state (embedded Lua 5.1 particles.lua), not the main state.
+Win	function			-	1 reads, first scripts/result_level_dialog.lua:290	not on the M2 path; a logged stub.
+Window	constructor	table		=	4 reads, first scripts/help.lua:43	SDK window type with a built-in engine class.
+closeScreen	function			-	1 reads, first scripts/screencompleted.lua:31	not on the M2 path; a logged stub.
+deleteselected	global			-	4 reads, first scripts/game_editor/object_cheat_dialog.lua:36	a variable read before it is set (nil is the scripts' default).
+f2dRadius	particle			-	1 reads, first gamepiece/simpleparticle.lua:10	particle-script state (embedded Lua 5.1 particles.lua), not the main state.
+f2dRotation	particle			-	4 reads, first gamepiece/particle2.lua:27	particle-script state (embedded Lua 5.1 particles.lua), not the main state.
+fAge	particle			-	5 reads, first gamepiece/particle.lua:22	particle-script state (embedded Lua 5.1 particles.lua), not the main state.
+fExpire	particle			-	6 reads, first gamepiece/particle.lua:25	particle-script state (embedded Lua 5.1 particles.lua), not the main state.
+fFade	particle			-	4 reads, first gamepiece/particle2.lua:25	particle-script state (embedded Lua 5.1 particles.lua), not the main state.
+fGreater	particle			-	6 reads, first gamepiece/particle.lua:25	particle-script state (embedded Lua 5.1 particles.lua), not the main state.
+fPick	particle			-	4 reads, first gamepiece/particle.lua:11	particle-script state (embedded Lua 5.1 particles.lua), not the main state.
+fRange	particle			-	15 reads, first gamepiece/particle.lua:12	particle-script state (embedded Lua 5.1 particles.lua), not the main state.
+fTimeScale	particle			-	20 reads, first gamepiece/particle.lua:16	particle-script state (embedded Lua 5.1 particles.lua), not the main state.
+gAccountEdit	global			-	1 reads, first scripts/hiscoresubmit.lua:214	a variable read before it is set (nil is the scripts' default).
+gNameEdit	global			-	1 reads, first scripts/hiscoresubmit.lua:195	a variable read before it is set (nil is the scripts' default).
+gPassEdit	global			-	1 reads, first scripts/hiscoresubmit.lua:233	a variable read before it is set (nil is the scripts' default).
+gRemember	global			-	1 reads, first scripts/hiscoresubmit.lua:341	a variable read before it is set (nil is the scripts' default).
+inGameRoom	global			-	1 reads, first scripts/pause.lua:27	a variable read before it is set (nil is the scripts' default).
+isDisabled	function	string name	bool	@native	6 reads, first scripts/buttons.lua:149; EXE 0x378f40	true while DisabledButton(name, true) holds.
+isStartUpUser	global			-	1 reads, first scripts/entername.lua:176	a variable read before it is set (nil is the scripts' default).
+isTwoButtons	global			-	2 reads, first scripts/timeover.lua:9	a variable read before it is set (nil is the scripts' default).
+kBlendAdditiveAlpha	particle			-	1 reads, first gamepiece/simpleparticle.lua:3	particle-script state (embedded Lua 5.1 particles.lua), not the main state.
+kBlendNormal	particle			-	5 reads, first gamepiece/particle.lua:7	particle-script state (embedded Lua 5.1 particles.lua), not the main state.
+luaNeedSave	global			-	1 reads, first scripts/buttons.lua:39	a variable read before it is set (nil is the scripts' default).
+obj_name_edit	global			-	2 reads, first scripts/game_editor/object_cheat_dialog.lua:77	a variable read before it is set (nil is the scripts' default).
+onHowtoButtonDown	function			-	1 reads, first scripts/buttons.lua:79	dead Playground sample code (scripts/mainmenu.lua, game.lua, buttons.lua): nothing defines it, I.
+onPlayButtonDown	function			-	2 reads, first scripts/buttons.lua:19	dead Playground sample code (scripts/mainmenu.lua, game.lua, buttons.lua): nothing defines it, I.
+pColor	particle			-	9 reads, first gamepiece/particle.lua:13	particle-script state (embedded Lua 5.1 particles.lua), not the main state.
+pPosition	particle			-	25 reads, first gamepiece/particle.lua:11	particle-script state (embedded Lua 5.1 particles.lua), not the main state.
+pScale	particle			-	16 reads, first gamepiece/particle.lua:14	particle-script state (embedded Lua 5.1 particles.lua), not the main state.
+pUp	particle			-	5 reads, first gamepiece/particle2.lua:27	particle-script state (embedded Lua 5.1 particles.lua), not the main state.
+select_obj_edit	global			-	1 reads, first scripts/game_editor/object_cheat_dialog.lua:34	a variable read before it is set (nil is the scripts' default).
+st_name_edit	global			-	1 reads, first scripts/game_editor/object_cheat_dialog.lua:99	a variable read before it is set (nil is the scripts' default).
+yesname	global			-	9 reads, first scripts/askplayagain.lua:36	a variable read before it is set (nil is the scripts' default).
+# extras: names the EXE binds that the shipped .lua files never read (the prelude, the scene scripts or the EXE's own injected Lua call them), and the SDK window types the 145 leave out.
+Button	constructor	table		@window	EXE TWindowScript built-ins; scripts use Button{} everywhere	SDK Button with Rachel's disabled state (DisabledButton); src/games/rachel/ui/RachelButton.
+MainMenu	constructor	table		@window	EXE 0x379520 (AddWindowType list)	TMainMenu of the dead sample menu (SetWelcomeName welcome changeplayer, EXE 0x379790); placeholder.
+StartMovie	function	string path, bool translate, bool allowInput	bool	@native	prelude DisplaySplash; SDK 5 wraps _StartMovie	movies are not shipped: false, logged once.
+IsMoviePlaying	function		bool	@native	prelude DisplaySplash	false.
+StopMovie	function			@native	prelude DisplaySplash	no-op.
+_StartMovie	function	string path, bool translate, bool allowInput	bool	@native	SDK 5 prelude (EXE chunk 1) wraps it	as StartMovie.
+_IsMoviePlaying	function		bool	@native	SDK 5 prelude (EXE chunk 1)	as IsMoviePlaying.
+OnCheckPlayer	function			@native	EXE 0x37e150; menu scene loading1 start out_window_script	injects the EXE's Lua at 0x37e350 verbatim (first run: DoModal entername.lua, CreateNewUser, MMPlayerChoices).
+OnTexturesLoadingStart	function			@native	EXE 0x38126c; menu scene loading1 loading in_script	M2: loading completes at once, then setSt('loading1','stoped') (EXE strings common, loading1, stoped at 0x381350).
+OnPlay	function			@native	EXE 0x381208; menu scene b_play on_mouse_up	U: the next screen (docs/re/rachel-menu.md). M2 logs it and leaves the menu.
+OnOptionsButtonDown	function			@native	EXE 0x381210; b_option on_mouse_up	U: (I) DoModal scripts/options.lua (EXE 0x3812a8 nearby). M2: logged.
+OnExitButtonDown	function			@native	EXE 0x381224; b_exit on_mouse_up	U: (I) quitverify.lua. M2: logged.
+OnTrophiesButtonDown	function			@native	EXE 0x381238; b_trophies on_mouse_up	U: (I) the trophy room screen. M2: logged.
+OnHowToPlay	function			@native	EXE 0x381250 and the injected Lua at 0x3812c0 (DoModal scripts/help_dialog.lua)	M2: logged.
+OnChosePlayer	function			@native	EXE 0x38125c; b_changeplayer on_mouse_up; scripts/chooseplayer.lua at 0x381334	U: (I) DoModal scripts/chooseplayer.lua. M2: logged.
+SetWelcomeName	function			@native	EXE 0x37979c (TMainMenu SetWelcomeName welcome changeplayer)	M2: as MMPlayerChoices on the menu scene.

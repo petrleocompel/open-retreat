@@ -66,6 +66,10 @@ def check_include(rel, inc):
         return "games/greatcc includes '%s'" % inc
     if dst == "games/greatcc" and src not in ("games/greatcc", "tests", "games"):  # "games" = Registry.cpp
         return "%s includes '%s'" % (src, inc)
+    if src == "games/rachel" and dst.startswith("games/") and dst not in ("games/rachel", "games/common"):
+        return "games/rachel includes '%s'" % inc
+    if dst == "games/rachel" and src not in ("games/rachel", "tests", "games"):
+        return "%s includes '%s'" % (src, inc)
     others = ("games/choc2", "games/choc1")
     if src in others and dst in others and dst != src:
         return "%s includes '%s'" % (src, inc)

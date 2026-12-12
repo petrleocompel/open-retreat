@@ -305,6 +305,8 @@ option(CHOCO_GAME_CHOC2 "Build Chocolatier 2 support" ON)
 option(CHOCO_GAME_CHOC1 "Build Chocolatier 1 support" ON)
 # The Great Chocolate Chase (docs/design/greatcc.md decision D2): on since level 1 plays from the first customer to the results.
 option(CHOCO_GAME_GREATCC "Build The Great Chocolate Chase support" ON)
+# Rachel's Retreat (this fork, port/DECISIONS.md): an M0 stub module that only registers and detects the game.
+option(CHOCO_GAME_RACHEL "Build Rachel's Retreat support" ON)
 set(CHOCO_GAME_SOURCES)
 set(CHOCO_GAME_TESTS)
 set(CHOCO_GAME_DEFS)
@@ -336,6 +338,7 @@ include(src/games/choc3/module.cmake)
 include(src/games/choc2/module.cmake)
 include(src/games/choc1/module.cmake)
 include(src/games/greatcc/module.cmake)
+include(src/games/rachel/module.cmake)
 
 add_library(choco_core STATIC ${CHOCO_ENGINE_SOURCES} ${CHOCO_COMMON_SOURCES} ${CHOCO_GAME_SOURCES})
 target_compile_definitions(choco_core PUBLIC ${CHOCO_GAME_DEFS})

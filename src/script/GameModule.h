@@ -206,6 +206,10 @@ public:
   virtual std::string defaultUserLeaf(const assets::AssetFS &) const {
     return profile().userDirName;
   }
+  // Why the mounted assets cannot run this game ("" = they can). The app checks
+  // it right after detection in every run mode and exits 3 on a refusal.
+  // Default: no requirement beyond the mount.
+  virtual std::string refuseAssets(const assets::AssetFS &) const { return {}; }
   // Sounds the app decodes ahead on a worker in windowed runs, beyond the event
   // table's own.
   virtual std::vector<audio::SoundCache::Request> prefetch() const {

@@ -436,6 +436,12 @@ int Session::setup() {
     std::string gameWhy;
     gameModule = &games::detectGame(*assetFs, o.game, gameWhy);
     diag::out("[game] %s (%s)\n", gameModule->profile().id, gameWhy.c_str());
+    if (const std::string refusal = gameModule->refuseAssets(*assetFs); !refusal.empty()) {
+      diag::err("[assets] %s: quitting\n", refusal.c_str());
+      if (!o.headless)
+        platform::showErrorIfNoConsole("OpenConche", refusal);
+      return 3;
+    }
     if (o.userDir.empty()) {
       o.userDir = platform::defaultGameUserDir(
           gameModule->defaultUserLeaf(*assetFs).c_str());
