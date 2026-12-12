@@ -189,6 +189,26 @@ void endWorkTea(ScriptContext& ctx) {
   if (auto* game = controller(ctx)) game->onEndWorkDrink(DrinkKind::Tea);
 }
 
+void cushionClick(ScriptContext& ctx, std::string seatId) {
+  if (auto* game = controller(ctx)) game->onCushionClick(seatId);
+}
+
+void skipRoom(ScriptContext& ctx) {
+  if (auto* game = controller(ctx)) game->onSkipNirvana();
+}
+
+void toNirvanaRoom(ScriptContext& ctx) {
+  if (auto* game = controller(ctx)) game->onToNirvanaRoom();
+}
+
+void exitFromNirvana(ScriptContext& ctx) {
+  if (auto* game = controller(ctx)) game->onExitFromNirvana();
+}
+
+void crystalClick(ScriptContext& ctx) {
+  if (auto* game = controller(ctx)) game->onCrystalClick();
+}
+
 void winLevel(ScriptContext& ctx) {
   if (auto* game = controller(ctx)) game->onWin();
 }
@@ -452,6 +472,12 @@ class RachelModule : public script::GameModule {
     script::bind<clickTeaDevice>(L, ctx, "OnClickTeaDevice");
     script::bind<endWorkJuice>(L, ctx, "OnEndWorkJuice");
     script::bind<endWorkTea>(L, ctx, "OnEndWorkTea");
+    script::bind<cushionClick>(L, ctx, "OnCushionClick");
+    script::bind<skipRoom>(L, ctx, "SkipRoom");
+    script::bind<skipRoom>(L, ctx, "OnSkipNirvana");
+    script::bind<toNirvanaRoom>(L, ctx, "OnToNirvanaRoom");
+    script::bind<exitFromNirvana>(L, ctx, "OnExitFromNirvana");
+    script::bind<crystalClick>(L, ctx, "OnCrystalClick");
     script::bind<winLevel>(L, ctx, "Win");
     script::bind<exitLevel>(L, ctx, "OnExit");
     script::bind<leaveToMap>(L, ctx, "OnExitToMap");

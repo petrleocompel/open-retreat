@@ -596,6 +596,31 @@ void GameController::onEndWorkDrink(DrinkKind kind) {
   else ctx_.log.write("[rachel] OnEndWorkDrink ignored");
 }
 
+void GameController::onCushionClick(const std::string& seatId) {
+  if (spa_) spa_->onCushionClick(seatId);
+  else ctx_.log.write("[rachel] OnCushionClick ignored");
+}
+
+void GameController::onSkipNirvana() {
+  if (spa_) spa_->onSkipNirvana();
+  else ctx_.log.write("[rachel] OnSkipNirvana ignored");
+}
+
+void GameController::onToNirvanaRoom() {
+  if (spa_) spa_->onToNirvanaRoom();
+  else ctx_.log.write("[rachel] OnToNirvanaRoom ignored");
+}
+
+void GameController::onExitFromNirvana() {
+  if (spa_) spa_->onExitFromNirvana();
+  else ctx_.log.write("[rachel] OnExitFromNirvana ignored");
+}
+
+void GameController::onCrystalClick() {
+  if (spa_) spa_->onCrystalClickCenter();
+  else ctx_.log.write("[rachel] OnCrystalClick ignored");
+}
+
 void GameController::onWin() {
   if (state_ != 7) {
     ctx_.log.write("[rachel] Win ignored");

@@ -19,8 +19,10 @@
 #include "games/Registry.h"
 #include "games/rachel/AudioEvents.h"
 #include "games/rachel/LevelGoals.h"
+#include "games/rachel/NirvanaRoom.h"
 #include "games/rachel/SpaLevel.h"
 #include "games/rachel/scene/SceneDoc.h"
+#include "script/ScriptContext.h"
 #include "sdk/Users.h"
 
 using namespace choco;
@@ -1411,7 +1413,7 @@ TEST_CASE("rachel spa: nirvana room xml, step modes and loss_nirvana") {
   sim.syncMusic();
   const float spots[3] = {10, 40, 70};
   for (float spot : spots) {
-    sim.tick(0.05);
+    sim.tick(2);
     CHECK(sim.press(spot, 10));
     CHECK(sim.press(100, 100));
     sim.tick(1);
@@ -1493,6 +1495,75 @@ TEST_CASE("rachel spa: nirvana room xml, step modes and loss_nirvana") {
     higher = higher || line.find("[rachel] nirvana_room step=7/7 seats=11/40 vector=1,3,6,7") != std::string::npos;
   CHECK(higher);
   CHECK(band.nirvana() == 11);
+
+  // Empty room and band edges 10/11 and 20/21.
+  CHECK(games::rachel::nirvanaMusicBandBase(0, 10, 20) == 0);
+  CHECK(games::rachel::nirvanaMusicBandBase(10, 10, 20) == 0);
+  CHECK(games::rachel::nirvanaMusicBandBase(11, 10, 20) == 4);
+  CHECK(games::rachel::nirvanaMusicBandBase(20, 10, 20) == 4);
+  CHECK(games::rachel::nirvanaMusicBandBase(21, 10, 20) == 8);
+  for (int i = 0; i < 12; ++i) {
+    const auto v = games::rachel::nirvanaMusicVectorAt(i);
+    CHECK(v.band == i / 4);
+    CHECK(v.index == i % 4);
+    CHECK(v.length >= 3);
+  }
+}
+
+TEST_CASE("rachel spa: R7 room cushion moves, skip bonus, seeded vectors") {
+  script::Rng rng(1);
+  const auto picked = games::rachel::pickNirvanaMusicVector(1, 10, 20, &rng);
+  CHECK(games::rachel::joinNirvanaModes(picked) == "2,5,7");
+
+  std::vector<games::rachel::NirvanaSeat> seats(3);
+  seats[0].neighbors = {1};
+  seats[1].neighbors = {0, 2};
+  seats[2].neighbors = {1};
+  games::rachel::NirvanaRoomSim room(seats);
+  CHECK(room.seatClient(0, "businessman", "housewife") == 0);
+  CHECK(room.seatClient(1, "housewife", "businessman") == 1);
+  CHECK(room.seatClient(2, "housewife", "housewife") == 2);
+  room.open();
+  CHECK(room.satisfiedCount() >= 1);
+  CHECK(room.cushionClick(0));
+  CHECK(room.cushionClick(2));  // swap 0 and 2
+  CHECK(room.occupancy()[0] == 2);
+  CHECK(room.occupancy()[2] == 0);
+  CHECK(room.skip());
+  CHECK(room.phase() == games::rachel::NirvanaRoomPhase::Skipped);
+  CHECK_FALSE(room.skip());  // one-time
+
+  games::rachel::SpaLevelPlan plan;
+  plan.goals.clients = 1;
+  plan.goals.karma = 10;
+  plan.daySeconds = 50;
+  plan.effectNirvanaBonus = 100;
+  plan.clients.push_back({0, 20, {"R4"}, {}});
+  plan.clients[0].archetype = "housewife";
+  plan.clients[0].preferred = "housewife";
+  plan.stations.push_back({"R4", 0, 1, 10});
+  plan.waiting = {{10, 10}};
+  for (int i = 0; i < 4; ++i) plan.nirvanaSeats.push_back({static_cast<float>(i), 0, 2, 2, {}});
+  armOneServiceLoop(plan);
+  std::vector<std::string> lines;
+  games::rachel::SpaSim sim(plan, [&](const std::string& line) { lines.push_back(line); });
+  sim.placeStation("R4", 100, 100);
+  sim.start();
+  sim.tick(0.05);
+  CHECK(sim.press(10, 10));
+  CHECK(sim.press(100, 100));
+  sim.tick(2);
+  sim.onToNirvanaRoom();
+  CHECK(sim.roomPhase() == games::rachel::NirvanaRoomPhase::Open);
+  sim.onSkipNirvana();
+  CHECK(sim.roomBonusKarma() == 100);
+  bool skip = false, bonus = false;
+  for (const std::string& line : lines) {
+    skip = skip || line.find("[rachel] OnSkipNirvana") != std::string::npos;
+    bonus = bonus || line.find("[rachel] nirvana_room skip bonus=100") != std::string::npos;
+  }
+  CHECK(skip);
+  CHECK(bonus);
 }
 
 TEST_CASE("rachel spa: mid-day snapshot restores staff, purse and payday epoch") {

@@ -57,8 +57,10 @@ LevelScreen::LevelScreen(script::ScriptContext& ctx) : SceneScreen(ctx, "CanlLev
 
 LevelScreen::~LevelScreen() {
   if (sim_ && sim_->resumable() && !snapshotCleared_) persist(true);
-  if (guiId_)
-    if (RachelWorld* w = worldOf(ctx_)) w->unregisterScene(guiId_);
+  if (RachelWorld* w = worldOf(ctx_)) {
+    if (guiId_) w->unregisterScene(guiId_);
+    if (nirId_) w->unregisterScene(nirId_);
+  }
 }
 
 bool LevelScreen::open(const std::string& configXml, const std::string& location, const std::string& level, double nowMs,
@@ -124,10 +126,11 @@ bool LevelScreen::open(const std::string& configXml, const std::string& location
       plan_, [this](const std::string& line) { log(line); },
       [this](const std::string& name) { playSound(name); },
       [this](const SpaStation& s) { revealStation(s); },
-      [this](int cell, float, float) { revealPlatform(cell); });
+      [this](int cell, float, float) { revealPlatform(cell); }, &ctx_.rng);
   registerPlatforms();
   loadOrSeedRetreat();
   showStations();
+  // Nirvana room scene is large; load on first OnToNirvanaRoom so spa timing stays D2-stable.
 
   std::string stations;
   for (const SpaStation& s : sim_->plan().stations) {
@@ -499,6 +502,107 @@ void LevelScreen::onEndWorkDrink(DrinkKind kind) {
   else log("[rachel] OnEndWorkDrink ignored");
 }
 
+void LevelScreen::loadNirvanaScene(double nowMs) {
+  const std::string path = nirvanaSceneRel(location_);
+  if (!ctx_.fs.exists(path)) {
+    log("[rachel] nirvana scene missing " + path);
+    return;
+  }
+  nir_ = std::make_unique<Scene>(*this, ctx_.wm.textures(), ctx_.wm.textSystem());
+  std::string error;
+  if (!nir_->load(ctx_.fs, path, error)) {
+    log("[rachel] nirvana scene failed: " + path + " " + error);
+    nir_.reset();
+    return;
+  }
+  if (RachelWorld* w = worldOf(ctx_)) nirId_ = w->registerScene(*nir_);
+  nir_->setId(nirId_);
+  nir_->start(nowMs);
+  setNirvanaVisible(false);
+  syncNirvanaSeats();
+  log("[rachel] nirvana scene " + path + " seats=" + std::to_string(plan_.nirvanaSeats.size()));
+}
+
+void LevelScreen::setNirvanaVisible(bool on) {
+  nirVisible_ = on;
+  if (!nir_) return;
+  if (SceneObject* bg = nir_->find("bg")) bg->visible = on;
+  if (SceneObject* skip = nir_->find("b_skip")) skip->visible = on;
+  syncNirvanaSeats();
+}
+
+void LevelScreen::syncNirvanaSeats() {
+  if (!nir_ || !sim_) return;
+  const NirvanaRoomSim* room = sim_->room();
+  const std::vector<NirvanaSeat>& seats = plan_.nirvanaSeats;
+  for (std::size_t i = 0; i < seats.size(); ++i) {
+    SceneObject* seat = nir_->find("seat" + std::to_string(i));
+    if (!seat) continue;
+    // Room XML cells → scene pixels (isometric-ish mapping used by the cushion overlay).
+    seat->pos = {40.f + seats[i].x * 12.f, 20.f + seats[i].y * 10.f};
+    seat->visible = nirVisible_;
+    const int client = room && i < room->occupancy().size() ? room->occupancy()[i] : -1;
+    auto child = [&](const char* id) -> SceneObject* {
+      for (const auto& ch : seat->children())
+        if (ch && ch->id() == id) return ch.get();
+      return nullptr;
+    };
+    if (SceneObject* over = child("over")) over->visible = nirVisible_ && client >= 0;
+    if (SceneObject* glow = child("glow_nb")) glow->visible = nirVisible_ && client >= 0;
+    if (SceneObject* hi = child("highlighter"))
+      hi->visible = nirVisible_ && room && room->selectedSeat() == static_cast<int>(i);
+  }
+}
+
+void LevelScreen::onCushionClick(const std::string& seatId) {
+  if (!sim_) {
+    log("[rachel] OnCushionClick ignored");
+    return;
+  }
+  sim_->onCushionClick(seatId);
+  syncNirvanaSeats();
+}
+
+void LevelScreen::onSkipNirvana() {
+  if (!sim_) {
+    log("[rachel] OnSkipNirvana ignored");
+    return;
+  }
+  sim_->onSkipNirvana();
+  setNirvanaVisible(false);
+  syncNirvanaSeats();
+}
+
+void LevelScreen::onToNirvanaRoom() {
+  if (!sim_) {
+    log("[rachel] OnToNirvanaRoom ignored");
+    return;
+  }
+  if (!nir_) loadNirvanaScene(last_ >= 0 ? last_ : 0);
+  sim_->onToNirvanaRoom();
+  setNirvanaVisible(true);
+  syncNirvanaSeats();
+}
+
+void LevelScreen::onExitFromNirvana() {
+  if (!sim_) {
+    log("[rachel] OnExitFromNirvana ignored");
+    return;
+  }
+  sim_->onExitFromNirvana();
+  setNirvanaVisible(false);
+  syncNirvanaSeats();
+}
+
+void LevelScreen::onCrystalClickCenter() {
+  if (!sim_) {
+    log("[rachel] OnCrystalClick ignored");
+    return;
+  }
+  if (!sim_->onCrystalClick(sim_->crystalX(), sim_->crystalY()))
+    log("[rachel] OnCrystalClick miss");
+}
+
 std::string LevelScreen::retreatRel() const {
   if (!ctx_.users || ctx_.users->current() < 0) return {};
   return retreatStateRel(ctx_.users->folder(ctx_.users->current()), location_);
@@ -569,6 +673,10 @@ void LevelScreen::loadOrSeedRetreat() {
 void LevelScreen::update(double nowMs) {
   SceneScreen::update(nowMs);
   if (gui_) gui_->update(nowMs);
+  if (nir_ && nirVisible_) {
+    nir_->update(nowMs);
+    syncNirvanaSeats();
+  }
   // nowMs is the engine clock in milliseconds. SpaSim counts seconds, matching arrive_time and day_time.
   const double dtMs = last_ < 0 ? 0 : std::max(0.0, nowMs - last_);
   last_ = nowMs;
@@ -589,10 +697,16 @@ void LevelScreen::draw(gfx::Renderer& r, gfx::PointF origin, float alpha) const 
   SceneScreen::draw(r, origin, alpha);
   drawClients(r, origin, alpha);
   if (gui_) gui_->draw(r, origin, alpha);
+  if (nir_ && nirVisible_) nir_->draw(r, origin, alpha);
 }
 
 bool LevelScreen::mouseMove(float x, float y) {
   // Active GUI first, then the level scene, then SpaSim hotspots — no double-fire.
+  if (nir_ && nirVisible_ && nir_->mouseMove(x, y)) {
+    mouseLeave();
+    if (gui_) gui_->mouseLeave();
+    return true;
+  }
   if (gui_ && gui_->mouseMove(x, y)) {
     mouseLeave();
     return true;
@@ -610,6 +724,7 @@ bool LevelScreen::mouseMove(float x, float y) {
 }
 
 bool LevelScreen::mouseDown(float x, float y) {
+  if (nir_ && nirVisible_ && nir_->mouseDown(x, y)) return true;
   if (gui_ && gui_->mouseDown(x, y)) return true;
   if (SceneScreen::mouseDown(x, y)) return true;
   if (sim_ && sim_->press(x, y)) return true;

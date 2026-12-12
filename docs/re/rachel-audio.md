@@ -86,15 +86,18 @@ A finished client also takes a free seat in `configs/nirvana_rooms/<location><le
 How full that room is picks a band of the twelve vectors baked into the EXE at `0x77fe44` (`1,4,7` through
 `2,3,5,6,7`). Counts at or under `nirvana_music` `client_count_medium` (10) use the first four, counts at or under
 `client_long` (20) use the next four, and a fuller room uses the last four. The EXE rolls one vector inside the
-band; this port uses the first of the band so a day does not depend on the RNG. The EXE's index is
+band; this port does the same with `script::Rng` (`pickNirvanaMusicVector`) and logs
+`[rachel] nirvana_room vector_pick band=<0|1|2> index=<0..3> absolute=<0..11> vector=<list>`.
+Headless `--seed 1` picks low-band index 1 → `2,5,7`. The EXE's index is
 `trunc((unsettled / occupied) * length)` and it posts only when that index rises. This port advances one vector
-entry per finished client instead (clamped to the vector). On the low vector that is modes 1, then 4, then 7.
+entry per finished client instead (clamped to the vector). On `2,5,7` that is modes 2, then 5, then 7.
 The log is
 `[rachel] nirvana_room step=N/7 seats=<filled>/<cap> vector=<list>`. `SpaSim::syncMusic` posts `nirvana_mode_N`
 only when N is above the `music_range` mode for the current nirvana percent, and a retry does not post a lower
-step. On Bamboo level 1 the room has 10 seats and the low vector is `1,4,7`, so three finished clients log steps
-1, 4 and 7 and the bed moves to `nirvana_mode_4` then `nirvana_mode_7` after the range has logged modes 1–3.
-An unserved leave applies the archetype `loss_nirvana` tip. The cushion sprites are not drawn.
+step. On Bamboo level 1 the room has 10 seats; with seed 1 the low vector is `2,5,7`, so three finished clients
+log steps 2, 5 and 7 and the bed moves to `nirvana_mode_5` then `nirvana_mode_7` after the range has logged
+modes 1–3. An unserved leave applies the archetype `loss_nirvana` tip. R7 draws occupied cushions from
+`locationXXnir.sxm`.
 
 Bamboo uses the Nirvana arrangement rather than the EXE's location-0 trio, which is `tropical_mode_1..3`.
 `nirvana_mode_1` through `nirvana_mode_7` are in the bank, one stem each. `tokyo_mode_3` and

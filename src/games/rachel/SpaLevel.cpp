@@ -12,6 +12,7 @@
 
 #include "assets/Xml.h"
 #include "games/rachel/scene/SceneDoc.h"
+#include "script/ScriptContext.h"
 
 namespace choco::games::rachel {
 
@@ -165,6 +166,7 @@ struct StationTune {
   int maxSeats = 1;
   int seatCost = 0;
   int seatBuildTime = 5;
+  int rachelAssist = 0;
   int fixCost = 0;
   int fixTime = 0;
   int cleanCost = 0;
@@ -183,6 +185,7 @@ void copyTune(SpaStation& s, const StationTune& t) {
   s.maxSeats = t.maxSeats;
   s.seatCost = t.seatCost;
   s.seatBuildTime = t.seatBuildTime;
+  s.rachelAssist = t.rachelAssist;
   s.fixCost = t.fixCost;
   s.fixTime = t.fixTime;
   s.cleanCost = t.cleanCost;
@@ -420,6 +423,22 @@ SpaLevelPlan readSpaLevel(std::string_view xml, std::string_view locationId, std
     if (const pugi::xml_node bonusNir = childNamed(globals, "effect_nirvana_bonus")) {
       out.effectNirvanaBonus = attrInt(bonusNir, "bonus", out.effectNirvanaBonus);
     }
+    if (const pugi::xml_node optBonus = childNamed(globals, "optional_goal_bonus")) {
+      out.optionalGoalBonus = attrInt(optBonus, "value", out.optionalGoalBonus);
+    }
+    if (const pugi::xml_node crystal = childNamed(globals, "crystal")) {
+      out.crystal.minVisible = crystal.attribute("min_visible_time").as_double(out.crystal.minVisible);
+      out.crystal.maxVisible = crystal.attribute("max_visible_time").as_double(out.crystal.maxVisible);
+      out.crystal.minInvisible = crystal.attribute("min_invisible_time").as_double(out.crystal.minInvisible);
+      out.crystal.maxInvisible = crystal.attribute("max_invisible_time").as_double(out.crystal.maxInvisible);
+      out.crystal.manna = attrInt(crystal, "manna", out.crystal.manna);
+      out.crystal.clickTime = crystal.attribute("click_time").as_double(out.crystal.clickTime);
+      // Config stores ms for the first four; convert to seconds when clearly millisecond-scale.
+      if (out.crystal.minVisible > 100) out.crystal.minVisible *= 0.001;
+      if (out.crystal.maxVisible > 100) out.crystal.maxVisible *= 0.001;
+      if (out.crystal.minInvisible > 100) out.crystal.minInvisible *= 0.001;
+      if (out.crystal.maxInvisible > 100) out.crystal.maxInvisible *= 0.001;
+    }
     for (pugi::xml_node station = childNamed(globals, "stations").child("station"); station;
          station = station.next_sibling("station")) {
       const std::string id = station.attribute("id").value();
@@ -433,6 +452,7 @@ SpaLevelPlan readSpaLevel(std::string_view xml, std::string_view locationId, std
       tune.maxSeats = attrInt(station, "max_seats", 1);
       tune.seatCost = attrInt(station, "seat_cost", 0);
       tune.seatBuildTime = attrInt(station, "time_build_place", 5);
+      tune.rachelAssist = attrInt(station, "rachel_assist", 0);
       tune.fixCost = attrInt(station, "fix_cost", 0);
       tune.fixTime = attrInt(station, "fix_time", 0);
       tune.cleanCost = attrInt(station, "clean_cost", 0);
@@ -517,7 +537,10 @@ SpaLevelPlan readSpaLevel(std::string_view xml, std::string_view locationId, std
         if (const pugi::xml_node what = client.child("what")) c.what = attrInt(what, "value", 0);
         readWishes(c, client.attribute("station").value(), client.attribute("type_queue").value());
         std::string kind = client.attribute("type").value();
-        if (kind.empty()) kind = client.attribute("preferred").value();
+        c.preferred = client.attribute("preferred").value();
+        if (kind.empty()) kind = c.preferred;
+        c.archetype = kind;
+        if (c.preferred.empty()) c.preferred = kind;
         if (const auto arch = archetypes.find(kind); arch != archetypes.end()) {
           const Archetype& a = arch->second;
           c.lossNirvana = a.lossNirvana;
@@ -589,6 +612,32 @@ SpaLevelPlan readSpaLevel(std::string_view xml, std::string_view locationId, std
             if (overlay.lifeFix > 0) it->second.lifeFix = overlay.lifeFix;
             if (overlay.lifeDemolish > 0) it->second.lifeDemolish = overlay.lifeDemolish;
           }
+        }
+      }
+      if (const pugi::xml_node crystals = childNamed(level, "crystals")) {
+        out.crystal.enable = attrInt(crystals, "enable", 0) != 0;
+      }
+      if (const pugi::xml_node pairs = childNamed(level, "pairs")) {
+        out.clientPairs.clear();
+        for (pugi::xml_node pair = pairs.child("pair"); pair; pair = pair.next_sibling("pair")) {
+          ClientPairGoal g;
+          g.client1 = pair.attribute("client1").value();
+          g.client2 = pair.attribute("client2").value();
+          g.whenAppear = pair.attribute("when_appear").as_double(0);
+          g.time = pair.attribute("time").as_double(0);
+          if (!g.client1.empty() && !g.client2.empty()) out.clientPairs.push_back(std::move(g));
+        }
+      }
+      if (const pugi::xml_node goals = childNamed(level, "optional_goals")) {
+        out.optionalGoals.clear();
+        for (pugi::xml_node g = goals.child("optional_goal"); g; g = g.next_sibling("optional_goal")) {
+          if (attrInt(g, "is_present", 0) == 0) continue;
+          OptionalGoal og;
+          og.type = g.attribute("type").value();
+          og.present = true;
+          og.bonus = attrInt(g, "is_bonus", 0) != 0;
+          og.priority = attrInt(g, "priority", 0);
+          if (!og.type.empty()) out.optionalGoals.push_back(std::move(og));
         }
       }
       out.found = true;
@@ -693,14 +742,15 @@ std::vector<NirvanaSeat> readNirvanaRoom(std::string_view xml) {
 
 SpaSim::SpaSim(SpaLevelPlan plan, std::function<void(const std::string&)> log, std::function<void(const std::string&)> cue,
                std::function<void(const SpaStation&)> onStationReady,
-               std::function<void(int cell, float x, float y)> onPlatformReady)
+               std::function<void(int cell, float x, float y)> onPlatformReady, script::Rng* rng)
     : plan_(std::move(plan)), log_(std::move(log)), cue_(std::move(cue)), onStationReady_(std::move(onStationReady)),
       onPlatformReady_(std::move(onPlatformReady)), runs_(plan_.clients.size()), seats_(plan_.stations.size()),
-      purse_(plan_.purse), soothers_(plan_.stations.size(), 0), startStationCount_(plan_.stations.size()) {
+      rng_(rng), purse_(plan_.purse), soothers_(plan_.stations.size(), 0), startStationCount_(plan_.stations.size()) {
   for (std::size_t i = 0; i < plan_.stations.size(); ++i) resizeSeats(i);
   armPatience();
   armMeters();
   resetConstruction();
+  if (!plan_.nirvanaSeats.empty()) room_.emplace(plan_.nirvanaSeats);
 }
 
 void SpaSim::resizeSeats(std::size_t station) {
@@ -1146,45 +1196,6 @@ void SpaSim::cue(const std::string& name) {
   if (cue_) cue_(name);
 }
 
-namespace {
-
-// The twelve vectors the EXE copies from the literals at 0x77fe44 into TLevelNirvanaRoom.
-// Seat count ≤ client_count_medium uses indexes 0–3, ≤ client_long uses 4–7, and above that 8–11.
-// The EXE rolls one of the four in the band. This port keeps the first, so a day is reproducible.
-struct RoomModes {
-  const int* modes = nullptr;
-  int count = 0;
-};
-
-RoomModes nirvanaRoomModes(int seated, int medium, int longCount) {
-  static const int kVec[12][7] = {
-      {1, 4, 7}, {2, 5, 7}, {3, 6, 7}, {2, 6, 7}, {1, 3, 6, 7},    {2, 4, 5, 7},
-      {3, 4, 6, 7}, {1, 3, 5, 7}, {1, 3, 4, 5, 7}, {1, 2, 5, 6, 7}, {2, 4, 5, 6, 7}, {2, 3, 5, 6, 7},
-  };
-  static const int kLen[12] = {3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5};
-  int band = 0;
-  if (seated > longCount) band = 8;
-  else if (seated > medium) band = 4;
-  return {kVec[band], kLen[band]};
-}
-
-std::string joinModes(const RoomModes& vec) {
-  std::string out;
-  for (int i = 0; i < vec.count; ++i) {
-    if (!out.empty()) out += ",";
-    out += std::to_string(vec.modes[i]);
-  }
-  return out;
-}
-
-int modeAt(const RoomModes& vec, int seated) {
-  if (vec.count <= 0 || seated <= 0) return 0;
-  const int index = std::min(seated, vec.count) - 1;
-  return vec.modes[index];
-}
-
-}  // namespace
-
 void SpaSim::syncMusic() {
   if (!playing_ || stopped_ || end_ != SpaEnd::None) return;
   int rangeMode = 1;
@@ -1214,16 +1225,35 @@ void SpaSim::postRoomMode(int rangeMode) {
   cue("nirvana_mode_" + std::to_string(roomMode_));
 }
 
+void SpaSim::ensureRoomSim() {
+  if (!room_ && !plan_.nirvanaSeats.empty()) room_.emplace(plan_.nirvanaSeats);
+}
+
 void SpaSim::enterNirvanaRoom(std::size_t client) {
   if (plan_.nirvanaSeats.empty()) return;
+  ensureRoomSim();
   if (roomSeated_ >= static_cast<int>(plan_.nirvanaSeats.size())) {
     note("[rachel] nirvana_room full client " + std::to_string(client));
     return;
   }
   ++roomSeated_;
-  const RoomModes vec = nirvanaRoomModes(roomSeated_, plan_.nirvanaMusicMedium, plan_.nirvanaMusicLong);
-  roomMode_ = modeAt(vec, roomSeated_);
-  const std::string listed = joinModes(vec);
+  if (!roomVectorPicked_ || roomSeated_ == 1 ||
+      (roomSeated_ == plan_.nirvanaMusicMedium + 1) || (roomSeated_ == plan_.nirvanaMusicLong + 1)) {
+    // Re-roll when crossing a band edge (10→11, 20→21) or on the first seat. Empty room keeps no vector.
+    roomVector_ = pickNirvanaMusicVector(roomSeated_, plan_.nirvanaMusicMedium, plan_.nirvanaMusicLong, rng_);
+    roomVectorPicked_ = true;
+    char pick[120];
+    std::snprintf(pick, sizeof pick, "[rachel] nirvana_room vector_pick band=%d index=%d absolute=%d vector=%s",
+                  roomVector_.band, roomVector_.index, roomVector_.band * 4 + roomVector_.index,
+                  joinNirvanaModes(roomVector_).c_str());
+    note(pick);
+  }
+  if (room_) {
+    const SpaClient& c = plan_.clients[client];
+    room_->seatClient(static_cast<int>(client), c.preferred, c.archetype);
+  }
+  roomMode_ = nirvanaMusicModeAt(roomVector_, roomSeated_);
+  const std::string listed = joinNirvanaModes(roomVector_);
   char buf[160];
   std::snprintf(buf, sizeof buf, "[rachel] nirvana_room step=%d/7 seats=%d/%zu vector=%s", roomMode_, roomSeated_,
                 plan_.nirvanaSeats.size(), listed.c_str());
@@ -1247,10 +1277,230 @@ void SpaSim::rebuildNirvanaRoom() {
   }
   if (roomSeated_ <= 0) {
     roomMode_ = 0;
+    roomVectorPicked_ = false;
     return;
   }
-  const RoomModes vec = nirvanaRoomModes(roomSeated_, plan_.nirvanaMusicMedium, plan_.nirvanaMusicLong);
-  roomMode_ = modeAt(vec, roomSeated_);
+  if (!roomVectorPicked_) {
+    roomVector_ = pickNirvanaMusicVector(roomSeated_, plan_.nirvanaMusicMedium, plan_.nirvanaMusicLong, rng_);
+    roomVectorPicked_ = true;
+  }
+  roomMode_ = nirvanaMusicModeAt(roomVector_, roomSeated_);
+}
+
+void SpaSim::awardRoomBonus(const char* how) {
+  const int bonus = plan_.effectNirvanaBonus > 0 ? plan_.effectNirvanaBonus : 100;
+  karma_ += bonus;
+  roomBonusKarma_ = bonus;
+  note(std::string("[rachel] nirvana_room ") + how + " bonus=" + std::to_string(bonus) + " karma=" +
+       std::to_string(karma_));
+  hud();
+}
+
+NirvanaRoomPhase SpaSim::roomPhase() const {
+  return room_ ? room_->phase() : NirvanaRoomPhase::Closed;
+}
+
+void SpaSim::onToNirvanaRoom() {
+  ensureRoomSim();
+  if (!room_) {
+    note("[rachel] OnToNirvanaRoom ignored");
+    return;
+  }
+  room_->open();
+  note("[rachel] OnToNirvanaRoom seats=" + std::to_string(room_->seated()) + "/" +
+       std::to_string(plan_.nirvanaSeats.size()) + " satisfied=" + std::to_string(room_->satisfiedCount()));
+}
+
+void SpaSim::onSkipNirvana() {
+  ensureRoomSim();
+  if (!room_) {
+    note("[rachel] OnSkipNirvana ignored");
+    return;
+  }
+  if (room_->phase() == NirvanaRoomPhase::Closed) room_->open();
+  const bool award = room_->skip();
+  note("[rachel] OnSkipNirvana");
+  if (award) awardRoomBonus("skip");
+}
+
+void SpaSim::onExitFromNirvana() {
+  ensureRoomSim();
+  if (!room_) {
+    note("[rachel] OnExitFromNirvana ignored");
+    return;
+  }
+  if (room_->phase() == NirvanaRoomPhase::Open) {
+    const bool award = room_->allSatisfied() ? room_->solve() : room_->skip();
+    note("[rachel] OnExitFromNirvana satisfied=" + std::to_string(room_->satisfiedCount()) + "/" +
+         std::to_string(room_->seated()));
+    if (award) awardRoomBonus(room_->phase() == NirvanaRoomPhase::Solved ? "solved" : "skip");
+  } else {
+    note("[rachel] OnExitFromNirvana");
+  }
+}
+
+bool SpaSim::onCushionClick(const std::string& seatId) {
+  ensureRoomSim();
+  if (!room_ || room_->phase() != NirvanaRoomPhase::Open) {
+    note("[rachel] OnCushionClick ignored " + seatId);
+    return false;
+  }
+  int seat = -1;
+  if (seatId.size() > 4 && seatId.compare(0, 4, "seat") == 0) seat = std::atoi(seatId.c_str() + 4);
+  if (seat < 0) {
+    note("[rachel] OnCushionClick bad " + seatId);
+    return false;
+  }
+  const int before = room_->selectedSeat();
+  if (!room_->cushionClick(seat)) {
+    note("[rachel] OnCushionClick refuse " + seatId);
+    return false;
+  }
+  if (before < 0) {
+    note("[rachel] OnCushionClick select " + seatId + " client=" +
+         std::to_string(room_->occupancy()[static_cast<std::size_t>(seat)]));
+  } else {
+    note("[rachel] OnCushionClick move seat" + std::to_string(before) + " -> " + seatId +
+         " satisfied=" + std::to_string(room_->satisfiedCount()) + "/" + std::to_string(room_->seated()));
+  }
+  return true;
+}
+
+bool SpaSim::onCrystalClick(float x, float y) {
+  if (!plan_.crystal.enable || !crystal_.visible) return false;
+  const float dx = x - crystal_.x, dy = y - crystal_.y;
+  if (dx * dx + dy * dy > 40.f * 40.f) return false;
+  const int stage = std::clamp(crystal_.stage, 1, 5);
+  const int pay = plan_.crystal.manna * stage;
+  karma_ += pay;
+  crystal_.chain += 1;
+  const int chain = crystal_.chain;
+  note("[rachel] crystal click stage=" + std::to_string(stage) + " karma +" + std::to_string(pay) +
+       " chain=" + std::to_string(chain));
+  if (stage >= 2) cue("crystal_multiplier" + std::to_string(std::min(stage, 5)));
+  else cue("click_crystal");
+  crystal_.visible = false;
+  crystal_.stage = 1;
+  crystal_.left = plan_.crystal.minInvisible;
+  if (rng_) {
+    const double span = std::max(0.0, plan_.crystal.maxInvisible - plan_.crystal.minInvisible);
+    crystal_.left = plan_.crystal.minInvisible + span * rng_->uniform();
+  }
+  hud();
+  return true;
+}
+
+void SpaSim::noteChainBonus() {
+  // help5: correct stations in a short period. Keep this under Bamboo L1's seat spacing and the
+  // unit-test ticks between clients so campaign awards stay stable; rapid assigns still chain.
+  const double window = 1.5;
+  if (lastCorrectSeatAt_ >= 0 && time_ - lastCorrectSeatAt_ <= window + 0.001) {
+    ++chainLength_;
+  } else {
+    chainLength_ = 1;
+  }
+  lastCorrectSeatAt_ = time_;
+  if (chainLength_ < 2) return;
+  const int pay = 10 * chainLength_;
+  karma_ += pay;
+  note("[rachel] chain bonus n=" + std::to_string(chainLength_) + " karma +" + std::to_string(pay));
+  hud();
+}
+
+void SpaSim::checkClientPairs() {
+  for (ClientPairGoal& g : plan_.clientPairs) {
+    if (g.awarded) continue;
+    if (time_ + 0.001 < g.whenAppear) continue;
+    if (g.time > 0 && time_ > g.whenAppear + g.time + 0.001) continue;
+    bool a = false, b = false;
+    for (std::size_t i = 0; i < runs_.size(); ++i) {
+      if (runs_[i].phase != Phase::Ready && runs_[i].phase != Phase::Waiting && runs_[i].phase != Phase::Serving)
+        continue;
+      const SpaClient& c = plan_.clients[i];
+      if (c.archetype == g.client1 || c.preferred == g.client1) a = true;
+      if (c.archetype == g.client2 || c.preferred == g.client2) b = true;
+    }
+    if (!(a && b)) continue;
+    g.awarded = true;
+    const int pay = plan_.pairsManna;
+    karma_ += pay;
+    note("[rachel] pair bonus " + g.client1 + "+" + g.client2 + " karma +" + std::to_string(pay));
+    hud();
+  }
+}
+
+void SpaSim::spawnCrystal() {
+  crystal_.visible = true;
+  crystal_.stage = 1;
+  crystal_.left = plan_.crystal.minVisible;
+  if (rng_) {
+    const double span = std::max(0.0, plan_.crystal.maxVisible - plan_.crystal.minVisible);
+    crystal_.left = plan_.crystal.minVisible + span * rng_->uniform();
+  }
+  crystal_.x = 200.f + static_cast<float>((roomSeated_ * 37) % 400);
+  crystal_.y = 120.f + static_cast<float>((nirvana_ * 53) % 280);
+  note("[rachel] crystal spawn stage=1 at " + std::to_string(static_cast<int>(crystal_.x)) + "," +
+       std::to_string(static_cast<int>(crystal_.y)));
+}
+
+void SpaSim::tickCrystals(double dt) {
+  if (!plan_.crystal.enable) return;
+  if (!crystalArmed_) {
+    crystalArmed_ = true;
+    crystal_.visible = false;
+    crystal_.left = plan_.crystal.minInvisible;
+    if (rng_) {
+      const double span = std::max(0.0, plan_.crystal.maxInvisible - plan_.crystal.minInvisible);
+      crystal_.left = plan_.crystal.minInvisible + span * rng_->uniform();
+    }
+  }
+  crystal_.left -= dt;
+  if (crystal_.left > 0) {
+    if (crystal_.visible) {
+      // Grow through stages while visible.
+      const double life = std::max(0.001, plan_.crystal.maxVisible);
+      const double spent = life - crystal_.left;
+      const int stage = std::clamp(1 + static_cast<int>(spent / (life / 5.0)), 1, 5);
+      if (stage != crystal_.stage) {
+        crystal_.stage = stage;
+        note("[rachel] crystal grow stage=" + std::to_string(stage));
+      }
+    }
+    return;
+  }
+  if (crystal_.visible) {
+    note("[rachel] crystal burst stage=" + std::to_string(crystal_.stage) + " chain reset");
+    crystal_.visible = false;
+    crystal_.chain = 0;
+    crystal_.stage = 1;
+    crystal_.left = plan_.crystal.minInvisible;
+    if (rng_) {
+      const double span = std::max(0.0, plan_.crystal.maxInvisible - plan_.crystal.minInvisible);
+      crystal_.left = plan_.crystal.minInvisible + span * rng_->uniform();
+    }
+    return;
+  }
+  spawnCrystal();
+}
+
+void SpaSim::completeOptionalGoal(const std::string& type) {
+  for (OptionalGoal& g : plan_.optionalGoals) {
+    if (!g.present || g.done || g.type != type) continue;
+    g.done = true;
+    int pay = 0;
+    if (g.bonus) {
+      pay = plan_.optionalGoalBonus;
+      karma_ += pay;
+    }
+    note("[rachel] optional_goal type=" + type + " bonus=" + std::to_string(pay) + (g.bonus ? " green" : " purple"));
+    hud();
+    return;
+  }
+}
+
+void SpaSim::noteRachelBonus(const std::string& where) {
+  rachelSpeedUntil_ = time_ + 20;
+  note("[rachel] rachel bonus speed where=" + where + " until=" + secs(rachelSpeedUntil_));
 }
 
 void SpaSim::placeStation(const std::string& type, float x, float y) {
@@ -1486,6 +1736,7 @@ void SpaSim::sendReady(bool manual) {
   std::snprintf(head, sizeof head, "[rachel] %s clients=%d bonus=%d", manual ? "OnGongDown" : "gong timeout", n,
                 groupBonus);
   note(head);
+  checkClientPairs();
   for (std::size_t idx = 0; idx < ready.size(); ++idx) {
     const std::size_t i = ready[idx];
     ClientRun& r = runs_[i];
@@ -1671,6 +1922,8 @@ void SpaSim::tick(double dtSeconds) {
   tickBuilds(dtSeconds);
   tickDrinkPrep(dtSeconds);
   tickIncidents(dtSeconds);
+  tickCrystals(dtSeconds);
+  checkClientPairs();
   paySalaries();
   arriveAndWait();
   if (!playing_) return;
@@ -1797,10 +2050,12 @@ void SpaSim::tryAssign(int client, int station) {
   std::snprintf(buf, sizeof buf, "[rachel] assign client %d -> %s service=%ds seats=%d/%d", client, s.type.c_str(),
                 static_cast<int>(std::lround(r.serveLeft)), seat + 1, s.seats);
   note(buf);
+  noteChainBonus();
   if (occupiedSeats(static_cast<std::size_t>(station)) >= s.seats && s.seats > 1) {
     const int bonus = std::max(1, base / 10);
     r.award += bonus;
     note("[rachel] full station " + s.type + " seats=" + std::to_string(s.seats) + " bonus=" + std::to_string(bonus));
+    if (s.rachelAssist || s.seats >= 3) noteRachelBonus(s.type);
   }
   cue("client_place");
 }
@@ -2897,16 +3152,31 @@ void SpaSim::onClickHireTab() { note("[rachel] OnClickHireTab"); }
 
 void SpaSim::onHireWorkmanDown() {
   note("[rachel] OnHireWorkmanDown");
+  const int before = workers_;
   hireWorker();
+  if (workers_ > before) {
+    completeOptionalGoal("hire_worker" + std::to_string(workers_));
+    completeOptionalGoal("hire_worker1");
+    if (workers_ >= 2) completeOptionalGoal("hire_worker2");
+    if (workers_ >= 3) completeOptionalGoal("hire_worker3");
+  }
 }
 
 void SpaSim::onHireAssistantDown() {
   note("[rachel] OnHireAssistantDown");
+  const int before = assistants_;
   hireAssistant();
+  if (assistants_ > before) {
+    completeOptionalGoal("hire_assistant" + std::to_string(assistants_));
+    completeOptionalGoal("hire_assistant1");
+    if (assistants_ >= 2) completeOptionalGoal("hire_assistant2");
+    if (assistants_ >= 3) completeOptionalGoal("hire_assistant3");
+  }
 }
 
 bool SpaSim::press(float x, float y) {
   if (!playing_) return false;
+  if (onCrystalClick(x, y)) return true;
   if (pressBuild(x, y)) return true;
   if (pressStaff(x, y)) return true;
   if (nearGong(x, y)) {
@@ -3202,6 +3472,9 @@ void SpaSim::buyFurnitureChair(const std::string& id, const std::string& tierTex
   std::snprintf(buf, sizeof buf, "[rachel] furniture chair id=%s tier=%d cost=%d purse=%d building=task_build_chair",
                 id.c_str(), tier, f->cost, purse_);
   note(buf);
+  completeOptionalGoal("chair" + std::to_string(tier) + "_1");
+  completeOptionalGoal("chair" + std::to_string(tier) + "_2");
+  completeOptionalGoal("chair" + std::to_string(tier) + "_3");
 }
 
 void SpaSim::buyFurnitureTable(const std::string& id, const std::string& tierText) {
@@ -3229,6 +3502,7 @@ void SpaSim::buyFurnitureTable(const std::string& id, const std::string& tierTex
   std::snprintf(buf, sizeof buf, "[rachel] furniture table id=%s tier=%d cost=%d purse=%d building=task_build_table",
                 id.c_str(), tier, f->cost, purse_);
   note(buf);
+  completeOptionalGoal("table" + std::to_string(tier));
 }
 
 }  // namespace choco::games::rachel

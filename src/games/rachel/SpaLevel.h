@@ -1,6 +1,6 @@
 #pragma once
 
-// Bamboo Island's playable loop (port/ROADMAP-M3-M7.md M4, port/ROADMAP-1TO1.md R2–R6). The numbers come from
+// Bamboo Island's playable loop (port/ROADMAP-M3-M7.md M4, port/ROADMAP-1TO1.md R2–R7). The numbers come from
 // configs/config.xml and the door, waiting spots and exit from the location's zone file. A matching station builds
 // intake_manna * client_time into a pending award and adds nirvana_points.good to the client's personal meter
 // (start_nirvana from the client XML, else the archetype). Meter 10 is purple / Ready: the client waits for the gong
@@ -17,7 +17,9 @@
 // first), pays salary on time_salary, and mid-day Continue restores staff/purse/builds/payday clocks/client patience.
 // R6 buys water/juice/tea devices (OnDrinkDown), preps and serves them (OnClick*Device), and resolves trauma by
 // calling Rachel or an assistant (timeout returns the client to waiting). spa_level v3 carries in-progress drinks
-// and trauma so Continue does not double-count. Most other CPP_* scene verbs stay stubs.
+// and trauma so Continue does not double-count. R7 adds chain/pair/crystal/optional-goal/Rachel bonuses, the Nirvana
+// Room cushion puzzle (skip or solve awards effect_nirvana_bonus once), and seeded random music-vector picks.
+// Most other CPP_* scene verbs stay stubs.
 
 #include <functional>
 #include <optional>
@@ -26,8 +28,13 @@
 #include <vector>
 
 #include "games/rachel/LevelGoals.h"
+#include "games/rachel/NirvanaRoom.h"
 #include "games/rachel/RetreatState.h"
 #include "gfx/Types.h"
+
+namespace choco::script {
+class Rng;
+}
 
 namespace choco::games::rachel {
 
@@ -43,6 +50,7 @@ struct SpaStation {
   int seats = 1;         // purchased seats (start_seats, then OnPlaceButtonDown)
   int seatCost = 0;      // seat_cost for the next place
   int seatBuildTime = 5; // time_build_place
+  int rachelAssist = 0;  // globals rachel_assist: Rachel speed/bonus when this station fires Nirvana Effect
   int fixCost = 0;
   int fixTime = 0;
   int cleanCost = 0;
@@ -124,6 +132,8 @@ struct SpaClient {
   int chairTip[3] = {0, 0, 0};  // positive chair0/1/2 karma
   int tableTip[3] = {0, 0, 0};  // positive table0/1/2 karma
   double waitInChair[3] = {0, 0, 0};  // wait_in_chair1/2/3 patience extras (index 0 = chair1)
+  std::string archetype{};  // client type= (housewife, businessman, ...)
+  std::string preferred{};  // preferred neighbour type in the Nirvana Room
 };
 
 // Water / juice / tea device row (globals <drinks> costs + level max_*).
@@ -131,15 +141,6 @@ enum class DrinkKind { Water = 0, Juice = 1, Tea = 2 };
 
 // Trauma help FSM after D1 numbers land on arrive.
 enum class TraumaHelp { None, Needs, Helping, Resolved, Timeout };
-
-// One cushion in the nirvana room. `neighbors` are indexes into the same list.
-struct NirvanaSeat {
-  float x = 0;
-  float y = 0;
-  float w = 0;
-  float h = 0;
-  std::vector<int> neighbors;
-};
 
 struct SpaLevelPlan {
   LevelGoals goals;
@@ -199,8 +200,17 @@ struct SpaLevelPlan {
   int assistantStart = 0;     // location <assistants start_count>; same rule as workerStart
   int assistantMax = 0;
   bool assistantAllow = false;
-  // globals <effect_nirvana_bonus bonus>. Parsed for the staff log; apply rule is not RE'd yet (R5 residual).
+  // globals <effect_nirvana_bonus bonus>. Awarded once when the Nirvana Room is solved or skipped (R7).
   int effectNirvanaBonus = 0;
+  // globals <optional_goal_bonus value>. Karma for completing an is_bonus=1 optional goal.
+  int optionalGoalBonus = 20;
+  // globals <crystal ...> timings + level <crystals enable>.
+  CrystalConfig crystal;
+  // level <pairs><pair ...> timed client-pair windows.
+  std::vector<ClientPairGoal> clientPairs;
+  // level <optional_goals> with is_present=1.
+  std::vector<OptionalGoal> optionalGoals;
+  // Chain bonus window: reuse time_bonus.time (help5: correct stations in a short period).
   // globals <drinks><water/juice/tea cost>. IMPROVEMENTS OnDrinkDown buys these once per day.
   int drinkCost[3] = {250, 450, 780};
   // globals drink_bonus bonus0/1/2 — also copied onto SpaClient for the serve path.
@@ -356,7 +366,8 @@ class SpaSim {
   SpaSim(SpaLevelPlan plan, std::function<void(const std::string&)> log,
          std::function<void(const std::string&)> cue = {},
          std::function<void(const SpaStation&)> onStationReady = {},
-         std::function<void(int cell, float x, float y)> onPlatformReady = {});
+         std::function<void(int cell, float x, float y)> onPlatformReady = {},
+         script::Rng* rng = nullptr);
 
   void placeStation(const std::string& type, float x, float y);
   // Scene platformN positions. Ready cells start from start_platforms ∪ start-station cells.
@@ -423,6 +434,19 @@ class SpaSim {
   void gong(bool manual = true);
   // DownClosedTimer / Finish: end the day as a win when goalsMet.
   void finish();
+  // R7 Nirvana Room natives.
+  void onToNirvanaRoom();
+  void onSkipNirvana();
+  void onExitFromNirvana();
+  bool onCushionClick(const std::string& seatId);
+  bool onCrystalClick(float x, float y);
+  NirvanaRoomPhase roomPhase() const;
+  const NirvanaRoomSim* room() const { return room_ ? &*room_ : nullptr; }
+  int crystalChain() const { return crystal_.chain; }
+  bool crystalVisible() const { return crystal_.visible; }
+  float crystalX() const { return crystal_.x; }
+  float crystalY() const { return crystal_.y; }
+  int roomBonusKarma() const { return roomBonusKarma_; }
 
   // A click in scene pixels. True when it lands on a waiting client, a placed ready station, a build target,
   // the gong, or Finish. Selecting a client, then a free matching station, assigns; a busy station stays busy.
@@ -554,6 +578,14 @@ class SpaSim {
   void enterNirvanaRoom(std::size_t client);
   void postRoomMode(int rangeMode);
   void rebuildNirvanaRoom();
+  void ensureRoomSim();
+  void awardRoomBonus(const char* how);
+  void noteChainBonus();
+  void checkClientPairs();
+  void tickCrystals(double dt);
+  void spawnCrystal();
+  void completeOptionalGoal(const std::string& type);
+  void noteRachelBonus(const std::string& where);
   void armPatience();
   void armMeters();
   void sendReady(bool manual);
@@ -606,6 +638,16 @@ class SpaSim {
   int roomSeated_ = 0;      // finished clients sitting in the nirvana room
   int roomMode_ = 0;        // mode the current occupancy maps to, or 0 when the room is empty
   int roomPostedMode_ = 0;  // highest nirvana_mode_N the room has posted; retry does not play a lower one
+  NirvanaMusicVector roomVector_{};
+  bool roomVectorPicked_ = false;
+  std::optional<NirvanaRoomSim> room_;
+  int roomBonusKarma_ = 0;
+  script::Rng* rng_ = nullptr;
+  double lastCorrectSeatAt_ = -1;
+  int chainLength_ = 0;
+  CrystalState crystal_;
+  bool crystalArmed_ = false;
+  double rachelSpeedUntil_ = 0;  // clock time while Rachel bonus speed is active
   int purse_ = 0;
   int workers_ = 0;
   int assistants_ = 0;

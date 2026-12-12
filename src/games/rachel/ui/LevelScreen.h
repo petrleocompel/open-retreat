@@ -54,11 +54,19 @@ class LevelScreen : public SceneScreen {
   void onDrinkDown(const std::string& deviceId);
   void onClickDrinkDevice(DrinkKind kind);
   void onEndWorkDrink(DrinkKind kind);
+  void onCushionClick(const std::string& seatId);
+  void onSkipNirvana();
+  void onToNirvanaRoom();
+  void onExitFromNirvana();
+  void onCrystalClickCenter();
   // Commit live retreat equipment/purse after a win (same location, next day).
   void commitRetreat();
 
  private:
   void revealDrink(DrinkKind kind);
+  void loadNirvanaScene(double nowMs);
+  void syncNirvanaSeats();
+  void setNirvanaVisible(bool on);
   std::string retreatRel() const;
   void loadOrSeedRetreat();
   void saveRetreat(const RetreatState& state);
@@ -93,6 +101,9 @@ class LevelScreen : public SceneScreen {
   double savedAtMs_ = -1;
   std::unique_ptr<Scene> gui_;
   int guiId_ = 0;
+  std::unique_ptr<Scene> nir_;
+  int nirId_ = 0;
+  bool nirVisible_ = false;
   double last_ = -1;
   bool wantDialog_ = false;
   bool dialogFilled_ = false;

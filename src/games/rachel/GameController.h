@@ -85,6 +85,11 @@ class GameController {
   void onDrinkDown(const std::string& deviceId);
   void onClickDrinkDevice(DrinkKind kind);
   void onEndWorkDrink(DrinkKind kind);
+  void onCushionClick(const std::string& seatId);
+  void onSkipNirvana();
+  void onToNirvanaRoom();
+  void onExitFromNirvana();
+  void onCrystalClick();
   std::string levelSummary() const;
   // InitPreLevelWindow: fills the open pre-level dialog from the selected level.
   void initPreLevelWindow();
