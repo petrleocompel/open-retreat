@@ -162,7 +162,60 @@ struct StationTune {
   int sootersCost = 0;
   int buildCost = 0;
   int buildTime = 0;
+  int maxSeats = 1;
+  int seatCost = 0;
+  int seatBuildTime = 5;
+  int fixCost = 0;
+  int fixTime = 0;
+  int cleanCost = 0;
+  int cleanTime = 0;
+  int lifeClean = 0;
+  int lifeFix = 0;
+  int lifeDemolish = 0;
 };
+
+void copyTune(SpaStation& s, const StationTune& t) {
+  s.clientTime = t.clientTime;
+  s.intakeManna = t.intake;
+  s.sootersCost = t.sootersCost;
+  s.buildCost = t.buildCost;
+  s.buildTime = t.buildTime;
+  s.maxSeats = t.maxSeats;
+  s.seatCost = t.seatCost;
+  s.seatBuildTime = t.seatBuildTime;
+  s.fixCost = t.fixCost;
+  s.fixTime = t.fixTime;
+  s.cleanCost = t.cleanCost;
+  s.cleanTime = t.cleanTime;
+  s.lifeClean = t.lifeClean;
+  s.lifeFix = t.lifeFix;
+  s.lifeDemolish = t.lifeDemolish;
+}
+
+void readLife(const pugi::xml_node& life, StationTune& tune) {
+  if (!life) return;
+  if (const pugi::xml_node clean = life.child("clean")) tune.lifeClean = attrInt(clean, "value", tune.lifeClean);
+  if (const pugi::xml_node fix = life.child("fix")) tune.lifeFix = attrInt(fix, "value", tune.lifeFix);
+  if (const pugi::xml_node demolish = life.child("demolish")) tune.lifeDemolish = attrInt(demolish, "value", tune.lifeDemolish);
+}
+
+void fillKind(SpaStationKind& kind, const StationTune& tune) {
+  kind.clientTime = tune.clientTime;
+  kind.intakeManna = tune.intake;
+  kind.sootersCost = tune.sootersCost;
+  kind.buildCost = tune.buildCost;
+  kind.buildTime = tune.buildTime;
+  kind.maxSeats = tune.maxSeats;
+  kind.seatCost = tune.seatCost;
+  kind.seatBuildTime = tune.seatBuildTime;
+  kind.fixCost = tune.fixCost;
+  kind.fixTime = tune.fixTime;
+  kind.cleanCost = tune.cleanCost;
+  kind.cleanTime = tune.cleanTime;
+  kind.lifeClean = tune.lifeClean;
+  kind.lifeFix = tune.lifeFix;
+  kind.lifeDemolish = tune.lifeDemolish;
+}
 
 // Start stations stay on their config cells. Anything a client names, and the best-paying station of each family a
 // client names, goes on the next free platform. Used only when build_station_quote is all zero (Bamboo): later
@@ -191,11 +244,8 @@ void placeCampaignStations(SpaLevelPlan& out, const std::map<std::string, Statio
     SpaStation s;
     s.type = type;
     s.cell = cell;
-    s.clientTime = it->second.clientTime;
-    s.intakeManna = it->second.intake;
-    s.sootersCost = it->second.sootersCost;
-    s.buildCost = it->second.buildCost;
-    s.buildTime = it->second.buildTime;
+    copyTune(s, it->second);
+    s.seats = 1;
     out.stations.push_back(std::move(s));
     placed.insert(type);
   };
@@ -251,6 +301,9 @@ SpaLevelPlan readSpaLevel(std::string_view xml, std::string_view locationId, std
     int startNirvana = 4;
     double waitNextWish1 = 2;
     double waitNextWish2 = 4;
+    int chairTip[3] = {0, 0, 0};
+    int tableTip[3] = {0, 0, 0};
+    double waitInChair[3] = {0, 0, 0};
   };
   std::map<std::string, Archetype> archetypes;
   int drinkBonus0 = 0;
@@ -291,6 +344,11 @@ SpaLevelPlan readSpaLevel(std::string_view xml, std::string_view locationId, std
     }
     const pugi::xml_node bonus = childNamed(globals, "drink_bonus");
     if (bonus && !bonus.attribute("bonus0").empty()) drinkBonus0 = bonus.attribute("bonus0").as_int(drinkBonus0);
+    if (const pugi::xml_node chair = childNamed(globals, "chair_bonus")) {
+      out.chairBonus[0] = attrInt(chair, "bonus0", out.chairBonus[0]);
+      out.chairBonus[1] = attrInt(chair, "bonus1", out.chairBonus[1]);
+      out.chairBonus[2] = attrInt(chair, "bonus2", out.chairBonus[2]);
+    }
     for (pugi::xml_node kind = childNamed(globals, "clients").first_child(); kind; kind = kind.next_sibling()) {
       if (kind.name()[0] == '\0') continue;
       Archetype a;
@@ -300,6 +358,9 @@ SpaLevelPlan readSpaLevel(std::string_view xml, std::string_view locationId, std
       a.startNirvana = attrInt(kind, "start_nirvana", a.startNirvana);
       a.waitNextWish1 = kind.attribute("wait_next_wish1").as_double(a.waitNextWish1);
       a.waitNextWish2 = kind.attribute("wait_next_wish2").as_double(a.waitNextWish2);
+      a.waitInChair[0] = kind.attribute("wait_in_chair1").as_double(0);
+      a.waitInChair[1] = kind.attribute("wait_in_chair2").as_double(0);
+      a.waitInChair[2] = kind.attribute("wait_in_chair3").as_double(0);
       const pugi::xml_node tips = kind.child("tips");
       const pugi::xml_node neg = tips.child("negative");
       a.lossNirvana = attrInt(neg, "loss_nirvana", 0);
@@ -312,6 +373,12 @@ SpaLevelPlan readSpaLevel(std::string_view xml, std::string_view locationId, std
       a.assist = attrInt(pos, "assist", 0);
       a.mentor = attrInt(pos, "mentoting", 0);
       a.effectNirvana = attrInt(pos, "effect_nirvana", 0);
+      a.chairTip[0] = attrInt(pos, "chair0", 0);
+      a.chairTip[1] = attrInt(pos, "chair1", 0);
+      a.chairTip[2] = attrInt(pos, "chair2", 0);
+      a.tableTip[0] = attrInt(pos, "table0", 0);
+      a.tableTip[1] = attrInt(pos, "table1", 0);
+      a.tableTip[2] = attrInt(pos, "table2", 0);
       a.sootersStation = kind.attribute("sooters_station").as_double(0);
       archetypes[kind.name()] = a;
     }
@@ -337,14 +404,18 @@ SpaLevelPlan readSpaLevel(std::string_view xml, std::string_view locationId, std
       tune.sootersCost = attrInt(station, "sooters_cost", 0);
       tune.buildCost = attrInt(station, "build_cost", 0);
       tune.buildTime = attrInt(station, "build_time", 0);
+      tune.maxSeats = attrInt(station, "max_seats", 1);
+      tune.seatCost = attrInt(station, "seat_cost", 0);
+      tune.seatBuildTime = attrInt(station, "time_build_place", 5);
+      tune.fixCost = attrInt(station, "fix_cost", 0);
+      tune.fixTime = attrInt(station, "fix_time", 0);
+      tune.cleanCost = attrInt(station, "clean_cost", 0);
+      tune.cleanTime = attrInt(station, "time_clean", 0);
+      readLife(station.child("life"), tune);
       timing[id] = tune;
       SpaStationKind kind;
       kind.id = id;
-      kind.clientTime = tune.clientTime;
-      kind.intakeManna = tune.intake;
-      kind.sootersCost = tune.sootersCost;
-      kind.buildCost = tune.buildCost;
-      kind.buildTime = tune.buildTime;
+      fillKind(kind, tune);
       out.catalog.push_back(std::move(kind));
     }
   };
@@ -370,19 +441,25 @@ SpaLevelPlan readSpaLevel(std::string_view xml, std::string_view locationId, std
       out.assistantStart = attrInt(crew, "start_count", out.assistantStart);
       out.assistantMax = attrInt(crew, "max_count", out.assistantMax);
     }
+    for (pugi::xml_node furniture = childNamed(loc, "furnitures").child("furniture"); furniture;
+         furniture = furniture.next_sibling("furniture")) {
+      SpaFurniture f;
+      f.id = furniture.attribute("id").value();
+      f.name = furniture.attribute("name").value();
+      f.cost = attrInt(furniture, "cost", 0);
+      if (!f.id.empty()) out.furnitures.push_back(std::move(f));
+    }
     for (pugi::xml_node station = childNamed(loc, "start_stations").child("station"); station;
          station = station.next_sibling("station")) {
       SpaStation s;
       s.type = station.attribute("type").value();
       s.cell = attrInt(station, "cell", 0);
       const auto it = timing.find(s.type);
-      if (it != timing.end()) {
-        s.clientTime = it->second.clientTime;
-        s.intakeManna = it->second.intake;
-        s.sootersCost = it->second.sootersCost;
-        s.buildCost = it->second.buildCost;
-        s.buildTime = it->second.buildTime;
-      }
+      if (it != timing.end()) copyTune(s, it->second);
+      s.seats = attrInt(station, "start_seats", s.seats > 0 ? s.seats : 1);
+      if (s.maxSeats < 1) s.maxSeats = 1;
+      if (s.seats < 1) s.seats = 1;
+      if (s.seats > s.maxSeats) s.seats = s.maxSeats;
       if (!s.type.empty()) out.stations.push_back(std::move(s));
     }
     for (pugi::xml_node level = loc.child("levels").child("level"); level; level = level.next_sibling("level")) {
@@ -430,9 +507,51 @@ SpaLevelPlan readSpaLevel(std::string_view xml, std::string_view locationId, std
           c.startNirvana = a.startNirvana;
           c.waitNextWish1 = a.waitNextWish1;
           c.waitNextWish2 = a.waitNextWish2;
+          for (int i = 0; i < 3; ++i) {
+            c.chairTip[i] = a.chairTip[i];
+            c.tableTip[i] = a.tableTip[i];
+            c.waitInChair[i] = a.waitInChair[i];
+          }
         }
         if (!client.attribute("start_nirvana").empty()) c.startNirvana = attrInt(client, "start_nirvana", c.startNirvana);
         out.clients.push_back(std::move(c));
+      }
+      // Level <stations><station id><life>> overrides globals when value > 0; 0 keeps the catalog life.
+      if (const pugi::xml_node stations = childNamed(level, "stations")) {
+        for (pugi::xml_node st = stations.child("station"); st; st = st.next_sibling("station")) {
+          const std::string id = st.attribute("id").value();
+          if (id.empty()) continue;
+          StationTune overlay;
+          overlay.lifeClean = -1;
+          overlay.lifeFix = -1;
+          overlay.lifeDemolish = -1;
+          if (const pugi::xml_node life = st.child("life")) {
+            if (const pugi::xml_node clean = life.child("clean"))
+              if (!clean.attribute("value").empty()) overlay.lifeClean = attrInt(clean, "value", 0);
+            if (const pugi::xml_node fix = life.child("fix"))
+              if (!fix.attribute("value").empty()) overlay.lifeFix = attrInt(fix, "value", 0);
+            if (const pugi::xml_node demolish = life.child("demolish"))
+              if (!demolish.attribute("value").empty()) overlay.lifeDemolish = attrInt(demolish, "value", 0);
+          }
+          for (SpaStation& s : out.stations) {
+            if (s.type != id) continue;
+            if (overlay.lifeClean > 0) s.lifeClean = overlay.lifeClean;
+            if (overlay.lifeFix > 0) s.lifeFix = overlay.lifeFix;
+            if (overlay.lifeDemolish > 0) s.lifeDemolish = overlay.lifeDemolish;
+          }
+          for (SpaStationKind& k : out.catalog) {
+            if (k.id != id) continue;
+            if (overlay.lifeClean > 0) k.lifeClean = overlay.lifeClean;
+            if (overlay.lifeFix > 0) k.lifeFix = overlay.lifeFix;
+            if (overlay.lifeDemolish > 0) k.lifeDemolish = overlay.lifeDemolish;
+          }
+          auto it = timing.find(id);
+          if (it != timing.end()) {
+            if (overlay.lifeClean > 0) it->second.lifeClean = overlay.lifeClean;
+            if (overlay.lifeFix > 0) it->second.lifeFix = overlay.lifeFix;
+            if (overlay.lifeDemolish > 0) it->second.lifeDemolish = overlay.lifeDemolish;
+          }
+        }
       }
       out.found = true;
       return;
@@ -538,11 +657,73 @@ SpaSim::SpaSim(SpaLevelPlan plan, std::function<void(const std::string&)> log, s
                std::function<void(const SpaStation&)> onStationReady,
                std::function<void(int cell, float x, float y)> onPlatformReady)
     : plan_(std::move(plan)), log_(std::move(log)), cue_(std::move(cue)), onStationReady_(std::move(onStationReady)),
-      onPlatformReady_(std::move(onPlatformReady)), runs_(plan_.clients.size()), occupant_(plan_.stations.size(), -1),
+      onPlatformReady_(std::move(onPlatformReady)), runs_(plan_.clients.size()), seats_(plan_.stations.size()),
       purse_(plan_.purse), soothers_(plan_.stations.size(), 0), startStationCount_(plan_.stations.size()) {
+  for (std::size_t i = 0; i < plan_.stations.size(); ++i) resizeSeats(i);
   armPatience();
   armMeters();
   resetConstruction();
+}
+
+void SpaSim::resizeSeats(std::size_t station) {
+  if (station >= plan_.stations.size()) return;
+  if (seats_.size() < plan_.stations.size()) seats_.resize(plan_.stations.size());
+  const int n = std::max(1, plan_.stations[station].seats);
+  auto& row = seats_[station];
+  if (static_cast<int>(row.size()) == n) return;
+  std::vector<int> next(static_cast<std::size_t>(n), -1);
+  for (std::size_t i = 0; i < row.size() && i < next.size(); ++i) next[i] = row[i];
+  row = std::move(next);
+}
+
+void SpaSim::clearOccupants() {
+  for (auto& row : seats_) std::fill(row.begin(), row.end(), -1);
+}
+
+int SpaSim::occupiedSeats(std::size_t station) const {
+  if (station >= seats_.size()) return 0;
+  int n = 0;
+  for (int c : seats_[station])
+    if (c >= 0) ++n;
+  return n;
+}
+
+int SpaSim::freeSeatIndex(std::size_t station) const {
+  if (station >= seats_.size()) return -1;
+  for (std::size_t i = 0; i < seats_[station].size(); ++i)
+    if (seats_[station][i] < 0) return static_cast<int>(i);
+  return -1;
+}
+
+void SpaSim::freeClientSeat(std::size_t client) {
+  for (auto& row : seats_)
+    for (int& slot : row)
+      if (slot == static_cast<int>(client)) slot = -1;
+}
+
+void SpaSim::applyStationTune(SpaStation& s, const SpaStationKind* kind) const {
+  if (!kind) return;
+  s.clientTime = kind->clientTime;
+  s.intakeManna = kind->intakeManna;
+  s.sootersCost = kind->sootersCost;
+  s.buildCost = kind->buildCost;
+  s.buildTime = kind->buildTime;
+  s.maxSeats = kind->maxSeats;
+  s.seatCost = kind->seatCost;
+  s.seatBuildTime = kind->seatBuildTime;
+  s.fixCost = kind->fixCost;
+  s.fixTime = kind->fixTime;
+  s.cleanCost = kind->cleanCost;
+  s.cleanTime = kind->cleanTime;
+  s.lifeClean = kind->lifeClean;
+  s.lifeFix = kind->lifeFix;
+  s.lifeDemolish = kind->lifeDemolish;
+}
+
+const SpaFurniture* SpaSim::findFurniture(const std::string& id) const {
+  for (const SpaFurniture& f : plan_.furnitures)
+    if (f.id == id) return &f;
+  return nullptr;
 }
 
 char SpaSim::familyOf(const std::string& type) {
@@ -593,11 +774,16 @@ void SpaSim::resetConstruction() {
   platformsBuilt_ = 0;
   if (plan_.stations.size() > startStationCount_) {
     plan_.stations.resize(startStationCount_);
-    occupant_.assign(plan_.stations.size(), -1);
+    seats_.resize(plan_.stations.size());
     soothers_.assign(plan_.stations.size(), 0);
   }
   platformReady_ = platformStartReady_;
-  for (SpaStation& s : plan_.stations) s.ready = true;
+  for (std::size_t i = 0; i < plan_.stations.size(); ++i) {
+    plan_.stations[i].ready = true;
+    resizeSeats(i);
+  }
+  clearOccupants();
+  focusedStation_ = -1;
 }
 
 void SpaSim::registerPlatformCell(int cell, float x, float y) {
@@ -772,8 +958,20 @@ bool SpaSim::pressBuild(float x, float y) {
   s.y = py;
   s.placed = true;
   s.ready = false;
+  s.maxSeats = kind->maxSeats;
+  s.seats = 1;
+  s.seatCost = kind->seatCost;
+  s.seatBuildTime = kind->seatBuildTime;
+  s.fixCost = kind->fixCost;
+  s.fixTime = kind->fixTime;
+  s.cleanCost = kind->cleanCost;
+  s.cleanTime = kind->cleanTime;
+  s.lifeClean = kind->lifeClean;
+  s.lifeFix = kind->lifeFix;
+  s.lifeDemolish = kind->lifeDemolish;
   plan_.stations.push_back(s);
-  occupant_.push_back(-1);
+  seats_.emplace_back();
+  resizeSeats(plan_.stations.size() - 1);
   soothers_.push_back(0);
   BuildJob job;
   job.kind = BuildJob::Kind::Station;
@@ -954,12 +1152,20 @@ void SpaSim::rebuildNirvanaRoom() {
 }
 
 void SpaSim::placeStation(const std::string& type, float x, float y) {
+  SpaStation* fallback = nullptr;
   for (SpaStation& s : plan_.stations) {
-    if (s.type != type || s.placed) continue;
-    s.x = x;
-    s.y = y;
-    s.placed = true;
-    return;
+    if (s.type != type) continue;
+    if (!s.placed) {
+      s.x = x;
+      s.y = y;
+      s.placed = true;
+      return;
+    }
+    if (!fallback) fallback = &s;
+  }
+  if (fallback) {
+    fallback->x = x;
+    fallback->y = y;
   }
 }
 
@@ -1024,18 +1230,25 @@ void SpaSim::retry() {
   for (ClientRun& r : runs_) r = {};
   armPatience();
   armMeters();
-  std::fill(occupant_.begin(), occupant_.end(), -1);
   selected_ = -1;
+  focusedStation_ = -1;
   karma_ = 0;
   nirvana_ = 0;
   roomSeated_ = 0;
   roomMode_ = 0;
   workers_ = 0;
   assistants_ = 0;
-  purse_ = plan_.purse;
   workerEpoch_ = 0;
   assistantEpoch_ = 0;
-  resetConstruction();
+  if (hasDayStart_) {
+    applyRetreatState(dayStart_);
+    note("[rachel] day-start restore purse=" + std::to_string(purse_) + " stations=" +
+         std::to_string(plan_.stations.size()));
+  } else {
+    purse_ = plan_.purse;
+    resetConstruction();
+  }
+  clearOccupants();
   time_ = 0;
   end_ = SpaEnd::None;
   endFresh_ = false;
@@ -1287,7 +1500,8 @@ void SpaSim::serve(double dt) {
     r.serveLeft -= dt;
     if (r.serveLeft > 0) continue;
     const int stationIdx = r.station;
-    if (stationIdx >= 0 && stationIdx < static_cast<int>(occupant_.size())) occupant_[static_cast<std::size_t>(stationIdx)] = -1;
+    freeClientSeat(i);
+    if (stationIdx >= 0) noteWear(static_cast<std::size_t>(stationIdx));
     const SpaClient& c = plan_.clients[i];
     const std::string station =
         stationIdx >= 0 ? plan_.stations[static_cast<std::size_t>(stationIdx)].type : std::string();
@@ -1431,8 +1645,16 @@ void SpaSim::tryAssign(int client, int station) {
     note("[rachel] mismatch " + s.type + " rejected client " + std::to_string(client) + " wants " + wishText(c));
     return;
   }
-  if (occupant_[static_cast<std::size_t>(station)] >= 0) {
-    note("[rachel] busy " + s.type + " rejected client " + std::to_string(client));
+  if (s.broken) {
+    note("[rachel] broken " + s.type + " rejected client " + std::to_string(client));
+    selected_ = -1;
+    focusedStation_ = station;
+    return;
+  }
+  const int seat = freeSeatIndex(static_cast<std::size_t>(station));
+  if (seat < 0) {
+    note("[rachel] busy " + s.type + " rejected client " + std::to_string(client) + " seats=" +
+         std::to_string(occupiedSeats(static_cast<std::size_t>(station))) + "/" + std::to_string(s.seats));
     return;
   }
   r.phase = Phase::Serving;
@@ -1447,18 +1669,24 @@ void SpaSim::tryAssign(int client, int station) {
   }
   r.serveLeft = s.clientTime + extraTime;
   r.award += base + extra;
-  occupant_[static_cast<std::size_t>(station)] = client;
+  seats_[static_cast<std::size_t>(station)][static_cast<std::size_t>(seat)] = client;
   selected_ = -1;
+  applyFurnitureBonuses(static_cast<std::size_t>(client), station);
   applyStaffBonuses(static_cast<std::size_t>(client), station);
   if (s.placed) beginWalk(static_cast<std::size_t>(client), {s.x, s.y});
   if (c.wantsDrink && (extra != 0 || extraTime > 0)) {
     note("[rachel] drinks client " + std::to_string(client) + " water +" + std::to_string(c.drinkTip) + " bonus" +
          std::to_string(c.drinkBonusPct) + " service +" + secs(extraTime) + "s karma +" + std::to_string(extra));
   }
-  char buf[96];
-  std::snprintf(buf, sizeof buf, "[rachel] assign client %d -> %s service=%ds", client, s.type.c_str(),
-                static_cast<int>(std::lround(r.serveLeft)));
+  char buf[128];
+  std::snprintf(buf, sizeof buf, "[rachel] assign client %d -> %s service=%ds seats=%d/%d", client, s.type.c_str(),
+                static_cast<int>(std::lround(r.serveLeft)), seat + 1, s.seats);
   note(buf);
+  if (occupiedSeats(static_cast<std::size_t>(station)) >= s.seats && s.seats > 1) {
+    const int bonus = std::max(1, base / 10);
+    r.award += bonus;
+    note("[rachel] full station " + s.type + " seats=" + std::to_string(s.seats) + " bonus=" + std::to_string(bonus));
+  }
   cue("client_place");
 }
 
@@ -1673,7 +1901,8 @@ bool SpaSim::restore(const SpaSnapshot& snap) {
   if (startedOnce_ || stopped_ || snap.clients.size() != runs_.size()) return false;
   if (snap.time < 0) return false;
   std::vector<ClientRun> next(runs_.size());
-  std::vector<int> occ(occupant_.size(), -1);
+  std::vector<std::vector<int>> occ = seats_;
+  for (auto& row : occ) std::fill(row.begin(), row.end(), -1);
   for (std::size_t i = 0; i < snap.clients.size(); ++i) {
     const SpaSnapshot::Client& c = snap.clients[i];
     ClientRun r;
@@ -1686,8 +1915,15 @@ bool SpaSim::restore(const SpaSnapshot& snap) {
     else return false;
     if (r.phase == Phase::Serving) {
       if (c.station < 0 || static_cast<std::size_t>(c.station) >= occ.size()) return false;
-      if (occ[static_cast<std::size_t>(c.station)] >= 0) return false;
-      occ[static_cast<std::size_t>(c.station)] = static_cast<int>(i);
+      int free = -1;
+      for (std::size_t si = 0; si < occ[static_cast<std::size_t>(c.station)].size(); ++si) {
+        if (occ[static_cast<std::size_t>(c.station)][si] < 0) {
+          free = static_cast<int>(si);
+          break;
+        }
+      }
+      if (free < 0) return false;
+      occ[static_cast<std::size_t>(c.station)][static_cast<std::size_t>(free)] = static_cast<int>(i);
     }
     r.station = c.station;
     r.serveLeft = c.serveLeft;
@@ -1719,7 +1955,7 @@ bool SpaSim::restore(const SpaSnapshot& snap) {
     next[i] = r;
   }
   runs_ = std::move(next);
-  occupant_ = std::move(occ);
+  seats_ = std::move(occ);
   selected_ = snap.selected >= 0 && static_cast<std::size_t>(snap.selected) < runs_.size() ? snap.selected : -1;
   time_ = snap.time;
   karma_ = snap.karma;
@@ -1897,7 +2133,7 @@ void SpaSim::workerHelp() {
     int bestPay = -1;
     for (std::size_t s = 0; s < plan_.stations.size(); ++s) {
       const SpaStation& st = plan_.stations[s];
-      if (!st.placed || occupant_[s] >= 0) continue;
+      if (!st.placed || !st.ready || st.broken || freeSeatIndex(s) < 0) continue;
       if (!clientWants(plan_.clients[i], st.type)) continue;
       const int pay = st.intakeManna * st.clientTime;
       if (pay > bestPay) {
@@ -1939,10 +2175,298 @@ bool SpaSim::press(float x, float y) {
     return true;
   }
   if (onStation) {
-    note("[rachel] station " + plan_.stations[static_cast<std::size_t>(station)].type + " needs a client");
+    focusedStation_ = station;
+    note("[rachel] focus station " + plan_.stations[static_cast<std::size_t>(station)].type + " cell=" +
+         std::to_string(plan_.stations[static_cast<std::size_t>(station)].cell));
     return true;
   }
   return false;
+}
+
+void SpaSim::noteWear(std::size_t station) {
+  if (station >= plan_.stations.size()) return;
+  SpaStation& s = plan_.stations[station];
+  ++s.wear;
+  if (s.lifeClean > 0 && s.wear >= s.lifeClean && !s.dirty) {
+    s.dirty = true;
+    note("[rachel] dirty station " + s.type + " wear=" + std::to_string(s.wear) + "/" + std::to_string(s.lifeClean));
+  }
+  if (s.lifeFix > 0 && s.wear >= s.lifeFix && !s.broken) {
+    s.broken = true;
+    note("[rachel] broken station " + s.type + " wear=" + std::to_string(s.wear) + "/" + std::to_string(s.lifeFix));
+  }
+}
+
+void SpaSim::applyFurnitureBonuses(std::size_t client, int station) {
+  if (client >= runs_.size() || station < 0) return;
+  ClientRun& r = runs_[client];
+  const SpaClient& c = plan_.clients[client];
+  const SpaStation& s = plan_.stations[static_cast<std::size_t>(station)];
+  const int base = s.intakeManna * s.clientTime;
+  if (chairTier_ >= 0 && chairTier_ < 3) {
+    const int pct = plan_.chairBonus[chairTier_];
+    const int tip = c.chairTip[chairTier_];
+    int bonus = tip;
+    if (pct != 0) bonus += base * pct / 100;
+    if (bonus != 0) {
+      r.award += bonus;
+      note("[rachel] chair bonus tier=" + std::to_string(chairTier_) + " client " + std::to_string(client) +
+           " station " + s.type + " karma +" + std::to_string(bonus));
+    }
+    if (c.waitInChair[chairTier_] > 0) r.patience += c.waitInChair[chairTier_];
+  }
+  if (tableTier_ >= 0 && tableTier_ < 3) {
+    const int tip = c.tableTip[tableTier_];
+    if (tip != 0) {
+      r.award += tip;
+      note("[rachel] table bonus tier=" + std::to_string(tableTier_) + " client " + std::to_string(client) +
+           " station " + s.type + " karma +" + std::to_string(tip));
+    }
+  }
+}
+
+void SpaSim::markDayStart() {
+  const std::string loc = dayStart_.location.empty() ? std::string() : dayStart_.location;
+  dayStart_ = captureRetreatState(loc);
+  if (!loc.empty()) dayStart_.location = loc;
+  hasDayStart_ = true;
+}
+
+RetreatState SpaSim::captureRetreatState(const std::string& location) const {
+  RetreatState state;
+  state.location = location;
+  state.purse = purse_;
+  state.chairTier = chairTier_;
+  state.tableTier = tableTier_;
+  for (std::size_t cell = 0; cell < platformReady_.size(); ++cell) {
+    if (platformReady_[cell]) state.readyPlatforms.push_back(static_cast<int>(cell));
+  }
+  for (std::size_t i = 0; i < plan_.stations.size(); ++i) {
+    const SpaStation& s = plan_.stations[i];
+    RetreatStation rs;
+    rs.type = s.type;
+    rs.cell = s.cell;
+    rs.seats = s.seats;
+    rs.wear = s.wear;
+    rs.dirty = s.dirty;
+    rs.broken = s.broken;
+    rs.soothers = i < soothers_.size() && soothers_[i] != 0;
+    rs.ready = s.ready;
+    rs.placed = s.placed;
+    rs.x = s.x;
+    rs.y = s.y;
+    state.stations.push_back(std::move(rs));
+  }
+  return state;
+}
+
+void SpaSim::applyRetreatState(const RetreatState& state) {
+  pendingStation_.clear();
+  pendingPlatform_ = false;
+  builds_.clear();
+  platformsBuilt_ = 0;
+  focusedStation_ = -1;
+  chairTier_ = state.chairTier;
+  tableTier_ = state.tableTier;
+  purse_ = state.purse;
+  if (!state.location.empty()) dayStart_.location = state.location;
+
+  // Rebuild station list from retreat inventory when present; otherwise keep plan start stations.
+  if (!state.stations.empty()) {
+    plan_.stations.clear();
+    soothers_.clear();
+    seats_.clear();
+    for (const RetreatStation& rs : state.stations) {
+      SpaStation s;
+      s.type = rs.type;
+      s.cell = rs.cell;
+      s.seats = std::max(1, rs.seats);
+      s.wear = rs.wear;
+      s.dirty = rs.dirty;
+      s.broken = rs.broken;
+      s.ready = rs.ready;
+      s.placed = rs.placed;
+      s.x = rs.x;
+      s.y = rs.y;
+      applyStationTune(s, findKind(s.type));
+      if (s.seats > s.maxSeats) s.seats = s.maxSeats;
+      plan_.stations.push_back(s);
+      soothers_.push_back(rs.soothers ? 1 : 0);
+      seats_.emplace_back();
+      resizeSeats(plan_.stations.size() - 1);
+    }
+    startStationCount_ = plan_.stations.size();
+  } else {
+    seats_.assign(plan_.stations.size(), {});
+    for (std::size_t i = 0; i < plan_.stations.size(); ++i) resizeSeats(i);
+  }
+  clearOccupants();
+
+  if (!state.readyPlatforms.empty() && !platformReady_.empty()) {
+    std::fill(platformReady_.begin(), platformReady_.end(), 0);
+    for (int cell : state.readyPlatforms) {
+      if (cell >= 0 && static_cast<std::size_t>(cell) < platformReady_.size())
+        platformReady_[static_cast<std::size_t>(cell)] = 1;
+    }
+  }
+  char buf[160];
+  std::snprintf(buf, sizeof buf, "[rachel] retreat load location=%s purse=%d stations=%zu chair=%d table=%d",
+                state.location.c_str(), purse_, plan_.stations.size(), chairTier_, tableTier_);
+  note(buf);
+  for (const SpaStation& s : plan_.stations) {
+    std::snprintf(buf, sizeof buf, "[rachel] retreat station %s cell=%d seats=%d wear=%d dirty=%d broken=%d",
+                  s.type.c_str(), s.cell, s.seats, s.wear, s.dirty ? 1 : 0, s.broken ? 1 : 0);
+    note(buf);
+  }
+}
+
+void SpaSim::onClickImproveTab() { note("[rachel] OnClickImproveTab"); }
+
+void SpaSim::buySeat(const std::string& placeId) {
+  if (!playing_) {
+    note("[rachel] seat refused not playing");
+    return;
+  }
+  if (focusedStation_ < 0 || static_cast<std::size_t>(focusedStation_) >= plan_.stations.size()) {
+    note("[rachel] seat refused no_station");
+    return;
+  }
+  SpaStation& s = plan_.stations[static_cast<std::size_t>(focusedStation_)];
+  if (s.seats >= s.maxSeats) {
+    note("[rachel] seat refused max " + s.type + " seats=" + std::to_string(s.seats) + "/" + std::to_string(s.maxSeats));
+    return;
+  }
+  if (s.seatCost <= 0) {
+    note("[rachel] seat refused no_cost " + s.type);
+    return;
+  }
+  if (purse_ < s.seatCost) {
+    note("[rachel] seat refused funds cost=" + std::to_string(s.seatCost) + " purse=" + std::to_string(purse_));
+    return;
+  }
+  purse_ -= s.seatCost;
+  const int cost = s.seatCost;
+  ++s.seats;
+  resizeSeats(static_cast<std::size_t>(focusedStation_));
+  char buf[200];
+  std::snprintf(buf, sizeof buf,
+                "[rachel] seat buy %s place=%s seats=%d/%d cost=%d purse=%d time=%d building=task_build_place",
+                s.type.c_str(), placeId.c_str(), s.seats, s.maxSeats, cost, purse_, s.seatBuildTime);
+  note(buf);
+  note("[rachel] seat complete " + s.type + " seats=" + std::to_string(s.seats));
+}
+
+void SpaSim::fixFocusedStation() {
+  if (!playing_) {
+    note("[rachel] fix refused not playing");
+    return;
+  }
+  if (focusedStation_ < 0 || static_cast<std::size_t>(focusedStation_) >= plan_.stations.size()) {
+    note("[rachel] fix refused no_station");
+    return;
+  }
+  SpaStation& s = plan_.stations[static_cast<std::size_t>(focusedStation_)];
+  if (!s.broken && !s.dirty && s.wear <= 0) {
+    note("[rachel] fix refused not_needed " + s.type);
+    return;
+  }
+  if (purse_ < s.fixCost) {
+    note("[rachel] fix refused funds cost=" + std::to_string(s.fixCost) + " purse=" + std::to_string(purse_));
+    return;
+  }
+  purse_ -= s.fixCost;
+  const int cost = s.fixCost;
+  s.broken = false;
+  s.dirty = false;
+  s.wear = 0;
+  char buf[200];
+  std::snprintf(buf, sizeof buf, "[rachel] fix station %s cost=%d purse=%d time=%d building=task_fix_station",
+                s.type.c_str(), cost, purse_, s.fixTime);
+  note(buf);
+  note("[rachel] fix complete " + s.type);
+}
+
+void SpaSim::cleanFocusedStation() {
+  if (!playing_) {
+    note("[rachel] clean refused not playing");
+    return;
+  }
+  if (focusedStation_ < 0 || static_cast<std::size_t>(focusedStation_) >= plan_.stations.size()) {
+    note("[rachel] clean refused no_station");
+    return;
+  }
+  SpaStation& s = plan_.stations[static_cast<std::size_t>(focusedStation_)];
+  if (!s.dirty) {
+    note("[rachel] clean refused not_dirty " + s.type);
+    return;
+  }
+  if (purse_ < s.cleanCost) {
+    note("[rachel] clean refused funds cost=" + std::to_string(s.cleanCost) + " purse=" + std::to_string(purse_));
+    return;
+  }
+  purse_ -= s.cleanCost;
+  const int cost = s.cleanCost;
+  s.dirty = false;
+  if (s.lifeClean > 0) s.wear = std::min(s.wear, s.lifeClean - 1);
+  char buf[200];
+  std::snprintf(buf, sizeof buf, "[rachel] clean station %s cost=%d purse=%d time=%d building=task_clean_station",
+                s.type.c_str(), cost, purse_, s.cleanTime);
+  note(buf);
+  note("[rachel] clean complete " + s.type);
+}
+
+void SpaSim::buyFurnitureChair(const std::string& id, const std::string& tierText) {
+  if (!playing_) {
+    note("[rachel] furniture refused not playing");
+    return;
+  }
+  const SpaFurniture* f = findFurniture(id);
+  if (!f) {
+    note("[rachel] furniture refused unknown " + id);
+    return;
+  }
+  const int tier = std::atoi(tierText.c_str());
+  if (tier < 0 || tier > 2) {
+    note("[rachel] furniture refused tier " + tierText);
+    return;
+  }
+  if (purse_ < f->cost) {
+    note("[rachel] furniture refused funds cost=" + std::to_string(f->cost) + " purse=" + std::to_string(purse_));
+    return;
+  }
+  purse_ -= f->cost;
+  chairTier_ = tier;
+  char buf[200];
+  std::snprintf(buf, sizeof buf, "[rachel] furniture chair id=%s tier=%d cost=%d purse=%d building=task_build_chair",
+                id.c_str(), tier, f->cost, purse_);
+  note(buf);
+}
+
+void SpaSim::buyFurnitureTable(const std::string& id, const std::string& tierText) {
+  if (!playing_) {
+    note("[rachel] furniture refused not playing");
+    return;
+  }
+  const SpaFurniture* f = findFurniture(id);
+  if (!f) {
+    note("[rachel] furniture refused unknown " + id);
+    return;
+  }
+  const int tier = std::atoi(tierText.c_str());
+  if (tier < 0 || tier > 2) {
+    note("[rachel] furniture refused tier " + tierText);
+    return;
+  }
+  if (purse_ < f->cost) {
+    note("[rachel] furniture refused funds cost=" + std::to_string(f->cost) + " purse=" + std::to_string(purse_));
+    return;
+  }
+  purse_ -= f->cost;
+  tableTier_ = tier;
+  char buf[200];
+  std::snprintf(buf, sizeof buf, "[rachel] furniture table id=%s tier=%d cost=%d purse=%d building=task_build_table",
+                id.c_str(), tier, f->cost, purse_);
+  note(buf);
 }
 
 }  // namespace choco::games::rachel

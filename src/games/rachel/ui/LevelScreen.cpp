@@ -126,10 +126,11 @@ bool LevelScreen::open(const std::string& configXml, const std::string& location
       [this](const SpaStation& s) { revealStation(s); },
       [this](int cell, float, float) { revealPlatform(cell); });
   registerPlatforms();
+  loadOrSeedRetreat();
   showStations();
 
   std::string stations;
-  for (const SpaStation& s : plan_.stations) {
+  for (const SpaStation& s : sim_->plan().stations) {
     if (!stations.empty()) stations += ",";
     stations += s.type + "@" + std::to_string(s.cell);
   }
@@ -205,7 +206,7 @@ void LevelScreen::revealPlatform(int cell) {
 
 void LevelScreen::showStations() {
   if (!sim_) return;
-  for (const SpaStation& s : plan_.stations) {
+  for (const SpaStation& s : sim_->plan().stations) {
     if (!s.ready) continue;
     revealStation(s);
   }
@@ -408,6 +409,98 @@ void LevelScreen::onDownPlatformButton() {
 void LevelScreen::onUpPlatformButton() {
   if (sim_) sim_->cancelBuildSelection();
   else log("[rachel] OnUpPlatformButton ignored");
+}
+
+void LevelScreen::onClickImproveTab() {
+  if (sim_) sim_->onClickImproveTab();
+  else log("[rachel] OnClickImproveTab");
+}
+
+void LevelScreen::onPlaceButtonDown(const std::string& placeId) {
+  if (sim_) sim_->buySeat(placeId);
+}
+
+void LevelScreen::onFixButtonDown() {
+  if (sim_) sim_->fixFocusedStation();
+}
+
+void LevelScreen::onCleanButtonDown() {
+  if (sim_) sim_->cleanFocusedStation();
+}
+
+void LevelScreen::onFurnitureChair(const std::string& id, const std::string& tier) {
+  if (sim_) sim_->buyFurnitureChair(id, tier);
+}
+
+void LevelScreen::onFurnitureTable(const std::string& id, const std::string& tier) {
+  if (sim_) sim_->buyFurnitureTable(id, tier);
+}
+
+std::string LevelScreen::retreatRel() const {
+  if (!ctx_.users || ctx_.users->current() < 0) return {};
+  return retreatStateRel(ctx_.users->folder(ctx_.users->current()), location_);
+}
+
+void LevelScreen::saveRetreat(const RetreatState& state) {
+  const std::string rel = retreatRel();
+  if (rel.empty() || !ctx_.users) return;
+  if (!ctx_.users->writeFile(rel, writeRetreatState(state))) {
+    log("[rachel] retreat save failed");
+    return;
+  }
+  log("[rachel] retreat saved " + location_ + " purse=" + std::to_string(state.purse) +
+      " stations=" + std::to_string(state.stations.size()) + " chair=" + std::to_string(state.chairTier) +
+      " table=" + std::to_string(state.tableTier));
+}
+
+void LevelScreen::commitRetreat() {
+  if (!sim_) return;
+  saveRetreat(sim_->captureRetreatState(location_));
+}
+
+void LevelScreen::loadOrSeedRetreat() {
+  if (!sim_) return;
+  RetreatState state;
+  state.location = location_;
+  bool loaded = false;
+  const std::string rel = retreatRel();
+  if (!rel.empty() && ctx_.users) {
+    if (const std::optional<std::string> text = ctx_.users->readFile(rel)) {
+      if (std::optional<RetreatState> parsed = readRetreatState(*text)) {
+        if (parsed->location.empty() || parsed->location == location_) {
+          state = *parsed;
+          state.location = location_;
+          loaded = true;
+        }
+      }
+    }
+  }
+  if (!loaded) {
+    state.purse = sim_->purse();
+    for (int cell : sim_->plan().startPlatforms) state.readyPlatforms.push_back(cell);
+    for (const SpaStation& s : sim_->plan().stations) {
+      if (s.cell >= 0) {
+        bool have = false;
+        for (int c : state.readyPlatforms)
+          if (c == s.cell) have = true;
+        if (!have) state.readyPlatforms.push_back(s.cell);
+      }
+      RetreatStation rs;
+      rs.type = s.type;
+      rs.cell = s.cell;
+      rs.seats = s.seats;
+      rs.wear = s.wear;
+      rs.dirty = s.dirty;
+      rs.broken = s.broken;
+      rs.ready = s.ready;
+      rs.placed = s.placed;
+      rs.x = s.x;
+      rs.y = s.y;
+      state.stations.push_back(std::move(rs));
+    }
+  }
+  sim_->applyRetreatState(state);
+  sim_->markDayStart();
 }
 
 void LevelScreen::update(double nowMs) {

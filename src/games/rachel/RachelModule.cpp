@@ -129,6 +129,30 @@ void upPlatformButton(ScriptContext& ctx, std::string) {
   if (auto* game = controller(ctx)) game->onUpPlatformButton();
 }
 
+void clickImproveTab(ScriptContext& ctx) {
+  if (auto* game = controller(ctx)) game->onClickImproveTab();
+}
+
+void placeButtonDown(ScriptContext& ctx, std::string placeId, std::string) {
+  if (auto* game = controller(ctx)) game->onPlaceButtonDown(placeId);
+}
+
+void fixButtonDown(ScriptContext& ctx, std::string) {
+  if (auto* game = controller(ctx)) game->onFixButtonDown();
+}
+
+void cleanButtonDown(ScriptContext& ctx, std::string) {
+  if (auto* game = controller(ctx)) game->onCleanButtonDown();
+}
+
+void furnitureChair(ScriptContext& ctx, std::string id, std::string tier) {
+  if (auto* game = controller(ctx)) game->onFurnitureChair(id, tier);
+}
+
+void furnitureTable(ScriptContext& ctx, std::string id, std::string tier) {
+  if (auto* game = controller(ctx)) game->onFurnitureTable(id, tier);
+}
+
 void winLevel(ScriptContext& ctx) {
   if (auto* game = controller(ctx)) game->onWin();
 }
@@ -377,6 +401,12 @@ class RachelModule : public script::GameModule {
     script::bind<stationButtonDown>(L, ctx, "OnStationButtonDown");
     script::bind<downPlatformButton>(L, ctx, "OnDownPlatformButton");
     script::bind<upPlatformButton>(L, ctx, "OnUpPlatformButton");
+    script::bind<clickImproveTab>(L, ctx, "OnClickImproveTab");
+    script::bind<placeButtonDown>(L, ctx, "OnPlaceButtonDown");
+    script::bind<fixButtonDown>(L, ctx, "OnFixButtonDown");
+    script::bind<cleanButtonDown>(L, ctx, "OnCleanButtonDown");
+    script::bind<furnitureChair>(L, ctx, "OnFurnitureChair");
+    script::bind<furnitureTable>(L, ctx, "OnFurnitureTable");
     script::bind<winLevel>(L, ctx, "Win");
     script::bind<exitLevel>(L, ctx, "OnExit");
     script::bind<leaveToMap>(L, ctx, "OnExitToMap");
@@ -404,18 +434,12 @@ class RachelModule : public script::GameModule {
           "EndLevelAnimStageCompleted",
           "OpenStartBuildings",
           "OnClickHireTab",
-          "OnClickImproveTab",
           "OnHireWorkmanDown",
           "OnHireAssistantDown",
           "OnBuildButtonDown",
           "OnBuyStationSoothers",
           "OnBuyPowerButton",
           "OnBuyWaterButton",
-          "OnCleanButtonDown",
-          "OnFixButtonDown",
-          "OnPlaceButtonDown",
-          "OnFurnitureChair",
-          "OnFurnitureTable",
           "OnUpgrade",
           "OnUpgradeHide",
           "OnUpgradeShow",

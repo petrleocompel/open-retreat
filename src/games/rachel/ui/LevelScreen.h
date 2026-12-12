@@ -42,8 +42,19 @@ class LevelScreen : public SceneScreen {
   void onStationButtonDown(const std::string& type);
   void onDownPlatformButton();
   void onUpPlatformButton();
+  void onClickImproveTab();
+  void onPlaceButtonDown(const std::string& placeId);
+  void onFixButtonDown();
+  void onCleanButtonDown();
+  void onFurnitureChair(const std::string& id, const std::string& tier);
+  void onFurnitureTable(const std::string& id, const std::string& tier);
+  // Commit live retreat equipment/purse after a win (same location, next day).
+  void commitRetreat();
 
  private:
+  std::string retreatRel() const;
+  void loadOrSeedRetreat();
+  void saveRetreat(const RetreatState& state);
   void showStations();
   void revealStation(const SpaStation& s);
   void revealPlatform(int cell);

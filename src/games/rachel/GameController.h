@@ -72,6 +72,12 @@ class GameController {
   void onStationButtonDown(const std::string& type);
   void onDownPlatformButton();
   void onUpPlatformButton();
+  void onClickImproveTab();
+  void onPlaceButtonDown(const std::string& placeId);
+  void onFixButtonDown();
+  void onCleanButtonDown();
+  void onFurnitureChair(const std::string& id, const std::string& tier);
+  void onFurnitureTable(const std::string& id, const std::string& tier);
   std::string levelSummary() const;
   // InitPreLevelWindow: fills the open pre-level dialog from the selected level.
   void initPreLevelWindow();

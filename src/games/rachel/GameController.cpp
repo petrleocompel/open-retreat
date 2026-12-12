@@ -541,11 +541,37 @@ void GameController::onUpPlatformButton() {
   else ctx_.log.write("[rachel] OnUpPlatformButton ignored");
 }
 
+void GameController::onClickImproveTab() {
+  if (spa_) spa_->onClickImproveTab();
+  else ctx_.log.write("[rachel] OnClickImproveTab ignored");
+}
+
+void GameController::onPlaceButtonDown(const std::string& placeId) {
+  if (spa_) spa_->onPlaceButtonDown(placeId);
+}
+
+void GameController::onFixButtonDown() {
+  if (spa_) spa_->onFixButtonDown();
+}
+
+void GameController::onCleanButtonDown() {
+  if (spa_) spa_->onCleanButtonDown();
+}
+
+void GameController::onFurnitureChair(const std::string& id, const std::string& tier) {
+  if (spa_) spa_->onFurnitureChair(id, tier);
+}
+
+void GameController::onFurnitureTable(const std::string& id, const std::string& tier) {
+  if (spa_) spa_->onFurnitureTable(id, tier);
+}
+
 void GameController::onWin() {
   if (state_ != 7) {
     ctx_.log.write("[rachel] Win ignored");
     return;
   }
+  if (spa_) spa_->commitRetreat();
   if (spa_) spa_->discardSnapshot();
   const int karma = spa_ ? spa_->karma() : 0;
   const std::string flag = location_ + level_;

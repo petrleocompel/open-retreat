@@ -700,6 +700,123 @@ TEST_CASE("rachel spa: BUILD places a paid station from the purse") {
   CHECK(has("build refused sold_out"));
 }
 
+TEST_CASE("rachel spa: multiseat, wear/fix, furniture, retreat persistence") {
+  const char* xml =
+      "<configs><globals><chair_bonus bonus0=\"5\" bonus1=\"15\" bonus2=\"25\"/>"
+      "<stations>"
+      "<station id=\"R1\" client_time=\"2\" intake_manna=\"10\" max_seats=\"3\" seat_cost=\"100\" "
+      "fix_cost=\"50\" fix_time=\"1\" clean_cost=\"20\" time_clean=\"1\">"
+      "<life><clean value=\"1\"/><fix value=\"2\"/><demolish value=\"9\"/></life>"
+      "</station>"
+      "</stations>"
+      "<clients><housewife start_nirvana=\"9\" wait_in_chair1=\"10\">"
+      "<tips><positive chair0=\"1\" table0=\"1\"/></tips></housewife></clients>"
+      "</globals><locations>"
+      "<location id=\"location00\" type=\"Bamboo Island\">"
+      "<zones file=\"configs/zone00.zxm\"/>"
+      "<start_stations><station type=\"R1\" cell=\"1\" start_seats=\"1\"/></start_stations>"
+      "<furnitures><furniture id=\"fu0\" name=\"small chair\" cost=\"100\"/></furnitures>"
+      "<manna value=\"1000\"/>"
+      "<levels><level id=\"level00\"><day_time value=\"60\"/>"
+      "<clients>"
+      "<client arrive_time=\"0\" type=\"housewife\" station=\"R1\" start_nirvana=\"9\">"
+      "<correct_station value=\"20\"/></client>"
+      "<client arrive_time=\"0\" type=\"housewife\" station=\"R1\" start_nirvana=\"9\">"
+      "<correct_station value=\"20\"/></client>"
+      "</clients>"
+      "<goals><client_nirvana value=\"1\"/><karma value=\"10\"/></goals>"
+      "</level></levels></location></locations></configs>";
+
+  games::rachel::SpaLevelPlan plan = games::rachel::readSpaLevel(xml, "location00", "level00");
+  REQUIRE(plan.found);
+  REQUIRE(plan.stations.size() >= 1);
+  CHECK(plan.stations[0].maxSeats == 3);
+  CHECK(plan.stations[0].seats == 1);
+  CHECK(plan.stations[0].lifeFix == 2);
+  CHECK(plan.furnitures.size() == 1);
+  CHECK(plan.chairBonus[0] == 5);
+  plan.waiting = {{10, 10}, {40, 10}};
+  plan.meterFull = 10;
+  plan.nirvanaGood = 1;
+
+  std::vector<std::string> lines;
+  auto has = [&](const char* needle) {
+    for (const std::string& line : lines)
+      if (line.find(needle) != std::string::npos) return true;
+    return false;
+  };
+  games::rachel::SpaSim sim(plan, [&](const std::string& line) { lines.push_back(line); });
+  sim.registerPlatformCell(1, 100, 100);
+  sim.placeStation("R1", 100, 100);
+  sim.markDayStart();
+  sim.start();
+  sim.buyFurnitureChair("fu0", "0");
+  CHECK(sim.purse() == 900);
+  CHECK(has("furniture chair id=fu0 tier=0"));
+  CHECK(sim.press(100, 100));
+  CHECK(has("focus station R1"));
+  sim.buySeat("place1");
+  CHECK(sim.purse() == 800);
+  CHECK(has("seat buy R1"));
+  sim.tick(0.05);
+  CHECK(sim.press(10, 10));
+  CHECK(sim.press(100, 100));
+  CHECK(sim.press(40, 10));
+  CHECK(sim.press(100, 100));  // second seat, not busy
+  CHECK(has("assign client 1 -> R1"));
+  CHECK(has("full station R1 seats=2"));
+  sim.tick(2.1);  // both finish → wear 2 → dirty then broken
+  CHECK(has("dirty station R1"));
+  CHECK(has("broken station R1"));
+  games::rachel::RetreatState mid = sim.captureRetreatState("location00");
+  REQUIRE(!mid.stations.empty());
+  mid.stations[0].broken = true;
+  mid.stations[0].wear = 2;
+  mid.purse = sim.purse();
+  const std::string blob = games::rachel::writeRetreatState(mid);
+  const auto parsed = games::rachel::readRetreatState(blob);
+  REQUIRE(parsed);
+  CHECK(parsed->stations[0].broken);
+  CHECK(parsed->purse == mid.purse);
+
+  // Same-day seat/furniture undo on retry.
+  lines.clear();
+  sim.tick(100);
+  if (sim.end() == games::rachel::SpaEnd::None) sim.finish();
+  REQUIRE(sim.end() != games::rachel::SpaEnd::None);
+  sim.retry();
+  CHECK(sim.purse() == 1000);
+  CHECK(sim.chairTier() == -1);
+
+  // Fresh sim proves broken refuse + fix.
+  games::rachel::SpaLevelPlan plan2 = plan;
+  lines.clear();
+  games::rachel::SpaSim sim2(plan2, [&](const std::string& line) { lines.push_back(line); });
+  sim2.registerPlatformCell(1, 100, 100);
+  sim2.placeStation("R1", 100, 100);
+  mid.location = "location00";
+  mid.stations[0].seats = 2;
+  mid.stations[0].broken = true;
+  mid.chairTier = 0;
+  mid.purse = 500;
+  sim2.applyRetreatState(mid);
+  sim2.markDayStart();
+  sim2.start();
+  sim2.tick(0.05);
+  CHECK(sim2.press(10, 10));
+  CHECK(sim2.press(100, 100));
+  CHECK(has("broken R1 rejected"));
+  sim2.press(100, 100);
+  sim2.fixFocusedStation();
+  CHECK(has("fix station R1"));
+  CHECK(has("fix complete R1"));
+  CHECK(sim2.purse() == 450);
+  lines.clear();
+  CHECK(sim2.press(10, 10));
+  CHECK(sim2.press(100, 100));
+  CHECK(has("assign client 0 -> R1"));
+}
+
 TEST_CASE("rachel spa: later levels place the stations their wishes name") {
   const char* xml =
       "<configs><globals><stations>"

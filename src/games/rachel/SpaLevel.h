@@ -1,20 +1,19 @@
 #pragma once
 
-// Bamboo Island's playable loop (port/ROADMAP-M3-M7.md M4, port/ROADMAP-1TO1.md R2–R3). The numbers come from
+// Bamboo Island's playable loop (port/ROADMAP-M3-M7.md M4, port/ROADMAP-1TO1.md R2–R4). The numbers come from
 // configs/config.xml and the door, waiting spots and exit from the location's zone file. A matching station builds
 // intake_manna * client_time into a pending award and adds nirvana_points.good to the client's personal meter
 // (start_nirvana from the client XML, else the archetype). Meter 10 is purple / Ready: the client waits for the gong
 // (OnGongDown) or remainder_gong delay, then enters Nirvana as a group. Karma and the client count land on that send;
 // group size can add nirvana_for_pairs and (on a manual gong) time_bonus. Meeting the level minimums does not end the
 // day — Finish / DownClosedTimer or the day clock does, so SILVER/GOLD stay reachable. correct_station is the wait
-// before an unseated client leaves; a busy station refuses a second client. A wrong station spends patience and karma
-// (incorrect_station / not_type and the archetype tips). Energy / Relax / Beauty match a family. Trauma and Drink
-// wishes keep the D1 rules. Start stations are always placed. Locations with build_station_quote all zero (Bamboo) still
-// auto-place asked-for stations for campaign breadth; Tokyo and later retreats require BUILD-tab construction from the
-// location purse (build_cost / build_time, task_build_station / task_build_platform). Walks still use the waiting spot
-// for clicks. A sent client takes a nirvana-room seat (D2 mode vectors). Unserved leaves apply loss_nirvana. Zone
-// workman hire / soothers stay as in D3. Furniture, multiseat, the drink bar, trauma sprites and most CPP_* scene verbs
-// are not simulated.
+// before an unseated client leaves; a station refuses when every purchased seat is full. A wrong station spends patience
+// and karma (incorrect_station / not_type and the archetype tips). Energy / Relax / Beauty match a family. Trauma and
+// Drink wishes keep the D1 rules. Start stations are always placed. Locations with build_station_quote all zero
+// (Bamboo) still auto-place asked-for stations for campaign breadth; Tokyo and later retreats require BUILD-tab
+// construction from the location purse. R4 adds multiseat (max_seats / seat_cost), wear/repair/clean, IMPROVEMENTS
+// furniture, and RetreatState persistence across days. The drink bar, trauma sprites and most CPP_* scene verbs are
+// not simulated.
 
 #include <functional>
 #include <optional>
@@ -23,6 +22,7 @@
 #include <vector>
 
 #include "games/rachel/LevelGoals.h"
+#include "games/rachel/RetreatState.h"
 #include "gfx/Types.h"
 
 namespace choco::games::rachel {
@@ -35,6 +35,20 @@ struct SpaStation {
   int sootersCost = 0;   // sooters_cost, paid from the location purse when a worker builds soothers
   int buildCost = 0;     // globals station build_cost
   int buildTime = 0;     // globals station build_time, seconds
+  int maxSeats = 1;      // globals max_seats
+  int seats = 1;         // purchased seats (start_seats, then OnPlaceButtonDown)
+  int seatCost = 0;      // seat_cost for the next place
+  int seatBuildTime = 5; // time_build_place
+  int fixCost = 0;
+  int fixTime = 0;
+  int cleanCost = 0;
+  int cleanTime = 0;
+  int lifeClean = 0;     // services until dirty; 0 disables
+  int lifeFix = 0;       // services until broken; 0 disables
+  int lifeDemolish = 0;
+  int wear = 0;
+  bool dirty = false;
+  bool broken = false;
   float x = 0;
   float y = 0;
   bool placed = false;  // a scene platform supplied a click point
@@ -49,6 +63,22 @@ struct SpaStationKind {
   int sootersCost = 0;
   int buildCost = 0;
   int buildTime = 0;
+  int maxSeats = 1;
+  int seatCost = 0;
+  int seatBuildTime = 5;
+  int fixCost = 0;
+  int fixTime = 0;
+  int cleanCost = 0;
+  int cleanTime = 0;
+  int lifeClean = 0;
+  int lifeFix = 0;
+  int lifeDemolish = 0;
+};
+
+struct SpaFurniture {
+  std::string id;
+  std::string name;
+  int cost = 0;
 };
 
 struct SpaClient {
@@ -79,6 +109,9 @@ struct SpaClient {
   int startNirvana = 4;       // personal meter at arrival (client attr, else archetype)
   double waitNextWish1 = 2;   // delay before the next seat after the first incomplete service
   double waitNextWish2 = 4;   // delay after later incomplete services
+  int chairTip[3] = {0, 0, 0};  // positive chair0/1/2 karma
+  int tableTip[3] = {0, 0, 0};  // positive table0/1/2 karma
+  double waitInChair[3] = {0, 0, 0};  // wait_in_chair1/2/3 patience extras (index 0 = chair1)
 };
 
 // One cushion in the nirvana room. `neighbors` are indexes into the same list.
@@ -125,9 +158,15 @@ struct SpaLevelPlan {
   int nirvanaMusicLong = 20;
   // Seats from configs/nirvana_rooms/<location><level>.xml. Empty means the room path is off.
   std::vector<NirvanaSeat> nirvanaSeats;
-  // <manna> on the location. Hire and soother costs come out of this purse. Level karma is separate, so a hire
-  // does not change a 420 award. 0 means the config did not name a purse.
+  // <manna> on the location. Hire, soother, build, seat, fix, clean and furniture costs come out of this purse.
+  // Level karma is separate, so a hire does not change a 420 award. 0 means the config did not name a purse.
   int purse = 0;
+  // IMPROVEMENTS catalog from the location. Chair tiers fu0..fu2; tables fu3..fu5 (Bamboo naming).
+  std::vector<SpaFurniture> furnitures;
+  // globals <chair_bonus bonus0 bonus1 bonus2>, percent of the station award when that chair tier is owned.
+  int chairBonus[3] = {0, 0, 0};
+  // Archetype positive chair0/1/2 and table0/1/2 tips, keyed by client later; plan keeps the globals chair %.
+  // Per-client chair/table tips are filled on SpaClient below.
   int workerCost = 0;
   int workerSalary = 0;
   int workerSalaryEvery = 0;  // time_salary, seconds between salary deductions
@@ -237,6 +276,21 @@ class SpaSim {
   void selectBuildPlatform();
   void cancelBuildSelection();
   int purse() const { return purse_; }
+  int chairTier() const { return chairTier_; }
+  int tableTier() const { return tableTier_; }
+  int focusedStation() const { return focusedStation_; }
+  // Seed or restore equipment/purse from a prior day (or a scripted broken station). Call before start().
+  void applyRetreatState(const RetreatState& state);
+  RetreatState captureRetreatState(const std::string& location) const;
+  // Snapshot equipment at day open so retry can undo same-day spends.
+  void markDayStart();
+  // IMPROVEMENTS / StationWindow natives.
+  void onClickImproveTab();
+  void buySeat(const std::string& placeId);
+  void fixFocusedStation();
+  void cleanFocusedStation();
+  void buyFurnitureChair(const std::string& id, const std::string& tier);
+  void buyFurnitureTable(const std::string& id, const std::string& tier);
   // Play has begun: time starts at 0. A second start without retry is ignored.
   void start();
   // Posts the mode for the nirvana count now, if that band is higher than the one already posted.
@@ -344,6 +398,7 @@ class SpaSim {
   bool nearFinish(float x, float y) const;
   void tryAssign(int client, int station);
   void applyStaffBonuses(std::size_t client, int station);
+  void applyFurnitureBonuses(std::size_t client, int station);
   void offerSoother(std::size_t client, int station);
   void workerHelp();
   void paySalaries();
@@ -369,17 +424,27 @@ class SpaSim {
   const SpaStationKind* findKind(const std::string& type) const;
   bool cellHasStation(int cell) const;
   void resetConstruction();
+  void resizeSeats(std::size_t station);
+  void clearOccupants();
+  int occupiedSeats(std::size_t station) const;
+  int freeSeatIndex(std::size_t station) const;
+  void freeClientSeat(std::size_t client);
+  void noteWear(std::size_t station);
+  const SpaFurniture* findFurniture(const std::string& id) const;
+  void applyStationTune(SpaStation& s, const SpaStationKind* kind) const;
   static const char* phaseName(Phase phase);
   static char familyOf(const std::string& type);
 
   struct BuildJob {
-    enum class Kind { Station, Platform } kind = Kind::Station;
+    enum class Kind { Station, Platform, Seat, Fix, Clean, Chair, Table } kind = Kind::Station;
     std::string type;
     int cell = -1;
+    int station = -1;
     double left = 0;
     float x = 0;
     float y = 0;
     int cost = 0;
+    int seatsAfter = 0;
   };
 
   SpaLevelPlan plan_;
@@ -388,8 +453,14 @@ class SpaSim {
   std::function<void(const SpaStation&)> onStationReady_;
   std::function<void(int, float, float)> onPlatformReady_;
   std::vector<ClientRun> runs_;
-  std::vector<int> occupant_;  // client index, or -1
+  // Per station: one slot per purchased seat; -1 = empty, else client index.
+  std::vector<std::vector<int>> seats_;
   int selected_ = -1;
+  int focusedStation_ = -1;
+  int chairTier_ = -1;
+  int tableTier_ = -1;
+  RetreatState dayStart_;
+  bool hasDayStart_ = false;
   int karma_ = 0;
   int nirvana_ = 0;
   double time_ = 0;
