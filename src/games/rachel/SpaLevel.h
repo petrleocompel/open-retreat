@@ -1,13 +1,16 @@
 #pragma once
 
-// Bamboo Island's playable loop (port/ROADMAP-M3-M7.md M4, port/ROADMAP-POST-M7.md F1). The numbers come from
+// Bamboo Island's playable loop (port/ROADMAP-M3-M7.md M4, port/ROADMAP-POST-M7.md F1 and F4). The numbers come from
 // configs/config.xml and the door, waiting spots and exit from the location's zone file. This is a vertical slice of
 // the spa, not the original station simulation: a matching station awards intake_manna * client_time karma and one
 // Nirvana client; correct_station is the wait, in seconds, before an unseated client leaves; a busy station refuses a
-// second client; a station whose type the client did not ask for is refused. A client is drawn walking from the door
-// to a waiting spot, then to the station, then to the exit. The click still lands on the waiting spot, and service
-// time starts when the client is assigned, so the M4 timings stay put. Trauma, drinks, the nirvana room, workers and
-// the CPP_* scene verbs are not simulated.
+// second client; a station whose type the client did not ask for is refused. A wish of Energy, Relax or Beauty (in the
+// station list or in type_queue) matches every station of that family. The location's start stations are always
+// placed. A later level also places each named station it asks for, and the best-paying station of each family it
+// asks for, on a free platform, so that level's own goals can be met. A client is drawn walking from the door to a
+// waiting spot, then to the station, then to the exit. The click still lands on the waiting spot, and service time
+// starts when the client is assigned, so the M4 timings stay put. Trauma, drinks, the nirvana room, workers and the
+// CPP_* scene verbs are not simulated.
 
 #include <functional>
 #include <optional>
@@ -33,7 +36,8 @@ struct SpaStation {
 struct SpaClient {
   double arrive = 0;      // arrive_time, seconds from the start of play
   double patience = 20;   // correct_station, seconds the client will wait
-  std::vector<std::string> accepts;
+  std::vector<std::string> accepts;      // station ids (R4, E1, ...)
+  std::vector<std::string> categories;   // Energy, Relax, Beauty: any station of that family
 };
 
 struct SpaLevelPlan {
@@ -42,7 +46,7 @@ struct SpaLevelPlan {
   std::string zoneFile;
   std::string scenePath;
   std::string guiPath;
-  std::vector<SpaStation> stations;  // the location's start_stations, in file order
+  std::vector<SpaStation> stations;  // start_stations, then stations this level's clients ask for
   std::vector<SpaClient> clients;
   std::vector<gfx::PointF> waiting;  // zone <waiting> points, client i uses point i
   gfx::PointF door{};                // zone <door>, where a client appears

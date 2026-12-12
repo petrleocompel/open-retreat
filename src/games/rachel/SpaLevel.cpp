@@ -1,10 +1,12 @@
 #include "games/rachel/SpaLevel.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <set>
 #include <sstream>
 
 #include "assets/Xml.h"
@@ -62,6 +64,101 @@ const pugi::xml_node childNamed(const pugi::xml_node& parent, const char* name) 
 
 int attrInt(const pugi::xml_node& n, const char* attr, int def) { return n.attribute(attr).as_int(def); }
 
+bool isFamily(const std::string& token) { return token == "Energy" || token == "Relax" || token == "Beauty"; }
+
+void addWish(std::vector<std::string>& into, const std::string& token) {
+  if (token.empty() || std::find(into.begin(), into.end(), token) != into.end()) return;
+  into.push_back(token);
+}
+
+// Station list tokens are ids, except Energy / Relax / Beauty (a whole family) and Drink (not a station).
+void readWishes(SpaClient& c, std::string_view stationList, const std::string& queue) {
+  for (const std::string& token : splitTypes(stationList)) {
+    if (token == "Drink") continue;
+    addWish(isFamily(token) ? c.categories : c.accepts, token);
+  }
+  if (isFamily(queue)) addWish(c.categories, queue);
+}
+
+// "E2" is Energy, "R3" is Relax, "B4" is Beauty. Anything else is only an exact id.
+const char* stationFamily(const std::string& type) {
+  if (type.size() >= 2 && std::isdigit(static_cast<unsigned char>(type[1]))) {
+    if (type[0] == 'E') return "Energy";
+    if (type[0] == 'R') return "Relax";
+    if (type[0] == 'B') return "Beauty";
+  }
+  return "";
+}
+
+bool clientWants(const SpaClient& c, const std::string& type) {
+  if (std::find(c.accepts.begin(), c.accepts.end(), type) != c.accepts.end()) return true;
+  const char* family = stationFamily(type);
+  return family[0] != '\0' && std::find(c.categories.begin(), c.categories.end(), family) != c.categories.end();
+}
+
+std::string wishText(const SpaClient& c) {
+  std::string out = joinTypes(c.accepts);
+  for (const std::string& cat : c.categories) {
+    if (!out.empty()) out += ",";
+    out += cat;
+  }
+  return out;
+}
+
+// Start stations stay on their config cells. Anything a client names, and the best-paying station of each family a
+// client names, goes on the next free platform (0..6). Bamboo Island level 1 names only its start stations.
+void placeCampaignStations(SpaLevelPlan& out, const std::map<std::string, std::pair<int, int>>& timing) {
+  if (!out.found) return;
+  std::set<std::string> placed;
+  bool used[7] = {};
+  for (const SpaStation& s : out.stations) {
+    placed.insert(s.type);
+    if (s.cell >= 0 && s.cell < 7) used[s.cell] = true;
+  }
+  const auto add = [&](const std::string& type) {
+    if (type.empty() || placed.count(type)) return;
+    const auto it = timing.find(type);
+    if (it == timing.end()) return;
+    int cell = -1;
+    for (int i = 0; i < 7; ++i) {
+      if (used[i]) continue;
+      cell = i;
+      used[i] = true;
+      break;
+    }
+    if (cell < 0) return;
+    SpaStation s;
+    s.type = type;
+    s.cell = cell;
+    s.clientTime = it->second.first;
+    s.intakeManna = it->second.second;
+    out.stations.push_back(std::move(s));
+    placed.insert(type);
+  };
+  std::set<std::string> specific, families;
+  for (const SpaClient& c : out.clients) {
+    specific.insert(c.accepts.begin(), c.accepts.end());
+    families.insert(c.categories.begin(), c.categories.end());
+  }
+  for (const std::string& type : specific) add(type);
+  const auto best = [&](char prefix) {
+    std::string pick;
+    int award = -1;
+    for (const auto& [id, tm] : timing) {
+      if (id.size() < 2 || id[0] != prefix || placed.count(id)) continue;
+      const int got = tm.first * tm.second;
+      if (got > award) {
+        award = got;
+        pick = id;
+      }
+    }
+    add(pick);
+  };
+  if (families.count("Beauty")) best('B');
+  if (families.count("Energy")) best('E');
+  if (families.count("Relax")) best('R');
+}
+
 }  // namespace
 
 SpaLevelPlan readSpaLevel(std::string_view xml, std::string_view locationId, std::string_view levelId) {
@@ -102,7 +199,7 @@ SpaLevelPlan readSpaLevel(std::string_view xml, std::string_view locationId, std
         SpaClient c;
         c.arrive = client.attribute("arrive_time").as_double(0);
         c.patience = client.child("correct_station").attribute("value").as_double(20);
-        c.accepts = splitTypes(client.attribute("station").value());
+        readWishes(c, client.attribute("station").value(), client.attribute("type_queue").value());
         out.clients.push_back(std::move(c));
       }
       out.found = true;
@@ -116,6 +213,7 @@ SpaLevelPlan readSpaLevel(std::string_view xml, std::string_view locationId, std
     for (pugi::xml_node c = n.first_child(); c; c = c.next_sibling()) self(self, c);
   };
   walk(walk, doc.root());
+  placeCampaignStations(out, timing);
   return out;
 }
 
@@ -352,7 +450,7 @@ void SpaSim::arriveAndWait() {
       r.phase = Phase::Waiting;
       r.shown = true;
       r.pos = arrivalPoint(i);
-      note("[rachel] arrive client " + std::to_string(i) + " at " + secs(c.arrive) + "s wants " + joinTypes(c.accepts));
+      note("[rachel] arrive client " + std::to_string(i) + " at " + secs(c.arrive) + "s wants " + wishText(c));
       beginWalk(i, waitPoint(i));
     }
     if (r.phase == Phase::Waiting && time_ + 0.001 >= c.arrive + c.patience) {
@@ -452,9 +550,8 @@ void SpaSim::tryAssign(int client, int station) {
   if (r.phase != Phase::Waiting) return;
   const SpaStation& s = plan_.stations[static_cast<std::size_t>(station)];
   const SpaClient& c = plan_.clients[static_cast<std::size_t>(client)];
-  const bool match = std::find(c.accepts.begin(), c.accepts.end(), s.type) != c.accepts.end();
-  if (!match) {
-    note("[rachel] mismatch " + s.type + " rejected client " + std::to_string(client) + " wants " + joinTypes(c.accepts));
+  if (!clientWants(c, s.type)) {
+    note("[rachel] mismatch " + s.type + " rejected client " + std::to_string(client) + " wants " + wishText(c));
     return;
   }
   if (occupant_[static_cast<std::size_t>(station)] >= 0) {

@@ -153,8 +153,8 @@ TEST_CASE("rachel spa: config, busy station, service, win, failure, retry, stop"
   plan.goals.clients = 2;
   plan.goals.karma = 200;
   plan.daySeconds = 30;
-  plan.clients.push_back({0, 20, {"R4"}});
-  plan.clients.push_back({0, 20, {"R4"}});
+  plan.clients.push_back({0, 20, {"R4"}, {}});
+  plan.clients.push_back({0, 20, {"R4"}, {}});
   plan.stations.push_back({"R4", 5, 2, 50});
   plan.stations.push_back({"R1", 1, 2, 10});
   plan.waiting = {{10, 10}, {40, 10}};
@@ -204,7 +204,7 @@ TEST_CASE("rachel spa: config, busy station, service, win, failure, retry, stop"
   failPlan.goals.clients = 3;
   failPlan.goals.karma = 350;
   failPlan.daySeconds = 5;
-  failPlan.clients.push_back({1, 10, {"R4"}});
+  failPlan.clients.push_back({1, 10, {"R4"}, {}});
   failPlan.stations.push_back({"R4", 5, 10, 12});
   failPlan.waiting = {{10, 10}};
   lines.clear();
@@ -249,7 +249,7 @@ TEST_CASE("rachel spa: a client walks door, waiting spot, station, exit") {
   plan.hasExit = true;
   plan.exitPoint = {0, 100};
   plan.waiting = {{80, 0}};
-  plan.clients.push_back({0, 20, {"R4"}});
+  plan.clients.push_back({0, 20, {"R4"}, {}});
   plan.stations.push_back({"R4", 5, 1, 100});
 
   std::vector<std::string> lines;
@@ -304,7 +304,7 @@ TEST_CASE("rachel spa: a mid-day snapshot restores the clock, the score and the 
   plan.hasExit = true;
   plan.exitPoint = {0, 80};
   plan.waiting = {{40, 0}};
-  plan.clients.push_back({0, 30, {"R4"}});
+  plan.clients.push_back({0, 30, {"R4"}, {}});
   plan.stations.push_back({"R4", 5, 2, 50});
 
   std::vector<std::string> lines;
@@ -555,4 +555,86 @@ TEST_CASE("rachel CAD bank: symbol lookup and decode of one UI cue, one service 
   int16_t frame[2] = {};
   CHECK(stream->read(frame, 1) == 1);
   std::filesystem::remove_all(root);
+}
+
+TEST_CASE("rachel spa: later levels place the stations their wishes name") {
+  const char* xml =
+      "<configs><globals><stations>"
+      "<station id=\"R1\" client_time=\"20\" intake_manna=\"18\"/>"
+      "<station id=\"R2\" client_time=\"10\" intake_manna=\"18\"/>"
+      "<station id=\"R3\" client_time=\"22\" intake_manna=\"24\"/>"
+      "<station id=\"R4\" client_time=\"10\" intake_manna=\"12\"/>"
+      "<station id=\"R5\" client_time=\"22\" intake_manna=\"12\"/>"
+      "<station id=\"E1\" client_time=\"20\" intake_manna=\"12\"/>"
+      "<station id=\"E2\" client_time=\"22\" intake_manna=\"12\"/>"
+      "</stations></globals><locations>"
+      "<location id=\"location00\" type=\"Bamboo Island\">"
+      "<zones file=\"configs/zone00.zxm\"/>"
+      "<start_stations><station type=\"R2\" cell=\"0\"/><station type=\"R4\" cell=\"5\"/>"
+      "<station type=\"R1\" cell=\"1\"/></start_stations>"
+      "<levels>"
+      "<level id=\"level00\"><day_time value=\"55\"/>"
+      "<clients><client arrive_time=\"2\" station=\"R4\"><correct_station value=\"20\"/></client></clients>"
+      "<goals><client_nirvana value=\"3\"/><karma value=\"350\"/></goals></level>"
+      "<level id=\"level09\"><day_time value=\"200\"/>"
+      "<clients>"
+      "<client arrive_time=\"3\" type_queue=\"Relax\" station=\"R1, Energy\"><correct_station value=\"20\"/></client>"
+      "<client arrive_time=\"5\" type_queue=\"Energy\" station=\"R5, Energy\"><correct_station value=\"20\"/></client>"
+      "</clients>"
+      "<goals><client_nirvana value=\"13\"/><karma value=\"5000\"/></goals></level>"
+      "</levels></location></locations></configs>";
+
+  const games::rachel::SpaLevelPlan first = games::rachel::readSpaLevel(xml, "location00", "level00");
+  REQUIRE(first.stations.size() == 3);
+  CHECK(first.stations[0].type == "R2");
+  CHECK(first.stations[1].type == "R4");
+  CHECK(first.stations[2].type == "R1");
+  REQUIRE(first.clients.size() == 1);
+  CHECK(first.clients[0].categories.empty());
+
+  const games::rachel::SpaLevelPlan last = games::rachel::readSpaLevel(xml, "location00", "level09");
+  REQUIRE(last.stations.size() == 6);
+  CHECK(last.stations[3].type == "R5");
+  CHECK(last.stations[3].cell == 2);
+  CHECK(last.stations[4].type == "E2");
+  CHECK(last.stations[4].cell == 3);
+  CHECK(last.stations[4].clientTime == 22);
+  CHECK(last.stations[4].intakeManna == 12);
+  CHECK(last.stations[5].type == "R3");
+  CHECK(last.stations[5].cell == 4);
+  CHECK(last.stations[5].intakeManna == 24);
+  REQUIRE(last.clients.size() == 2);
+  CHECK(last.clients[0].accepts.size() == 1);
+  CHECK(last.clients[0].accepts[0] == "R1");
+  REQUIRE(last.clients[0].categories.size() == 2);
+  CHECK(last.clients[0].categories[0] == "Energy");
+  CHECK(last.clients[0].categories[1] == "Relax");
+  CHECK(last.clients[1].accepts[0] == "R5");
+  CHECK(last.clients[1].categories.size() == 1);
+  CHECK(last.clients[1].categories[0] == "Energy");
+
+  games::rachel::SpaLevelPlan plan;
+  plan.goals.clients = 1;
+  plan.goals.karma = 100;
+  plan.daySeconds = 40;
+  plan.clients.push_back({0, 30, {"R1"}, {"Energy"}});
+  plan.stations.push_back({"E2", 3, 10, 12});
+  plan.stations.push_back({"R4", 5, 10, 12});
+  plan.waiting = {{10, 10}};
+  std::vector<std::string> lines;
+  games::rachel::SpaSim sim(plan, [&](const std::string& line) { lines.push_back(line); });
+  sim.placeStation("E2", 100, 100);
+  sim.placeStation("R4", 400, 100);
+  sim.start();
+  sim.tick(0.05);
+  CHECK(sim.press(10, 10));
+  CHECK(sim.press(400, 100));
+  CHECK(sim.press(100, 100));
+  bool mismatched = false, assigned = false;
+  for (const std::string& line : lines) {
+    mismatched = mismatched || line.find("mismatch R4") != std::string::npos;
+    assigned = assigned || line.find("assign client 0 -> E2") != std::string::npos;
+  }
+  CHECK(mismatched);
+  CHECK(assigned);
 }
