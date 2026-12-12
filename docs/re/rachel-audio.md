@@ -59,8 +59,10 @@ A finished client also takes a free seat in `configs/nirvana_rooms/<location><le
 How full that room is picks a band of the twelve vectors baked into the EXE at `0x77fe44` (`1,4,7` through
 `2,3,5,6,7`). Counts at or under `nirvana_music` `client_count_medium` (10) use the first four, counts at or under
 `client_long` (20) use the next four, and a fuller room uses the last four. The EXE rolls one vector inside the
-band; this port uses the first of the band so a day does not depend on the RNG. The step is that vector's entry
-for the seat count (clamped to the vector), logged as
+band; this port uses the first of the band so a day does not depend on the RNG. The EXE's index is
+`trunc((unsettled / occupied) * length)` and it posts only when that index rises. This port advances one vector
+entry per finished client instead (clamped to the vector). On the low vector that is modes 1, then 4, then 7.
+The log is
 `[rachel] nirvana_room step=N/7 seats=<filled>/<cap> vector=<list>`. `SpaSim::syncMusic` posts `nirvana_mode_N`
 only when N is above the `music_range` mode for the current nirvana percent, and a retry does not post a lower
 step. On Bamboo level 1 the room has 10 seats and the low vector is `1,4,7`, so three finished clients log steps
