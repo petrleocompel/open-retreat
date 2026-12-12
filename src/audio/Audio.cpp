@@ -346,6 +346,14 @@ void Audio::startEnvironment(const EventDef& def, int index) {
 }
 
 void Audio::event(const std::string& name) {
+  // Rachel's CAD has no tokyo_mode_3 or tropical_mode_3 clip. The EXE still names them. Play mode 2
+  // and say so. Nothing here invents a sample.
+  if (name == "tokyo_mode_3" || name == "tropical_mode_3") {
+    const std::string target = name.substr(0, name.size() - 1) + "2";
+    log("[audio] " + name + " alias " + target + " (missing from CAD)");
+    event(target);
+    return;
+  }
   const Resolved r = table_.resolve(name);
   if (!r.def) {
     if (unknownLogged_.insert(name).second) log("[audio] unknown event " + name);

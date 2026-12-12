@@ -4,13 +4,17 @@
 // configs/config.xml and the door, waiting spots and exit from the location's zone file. This is a vertical slice of
 // the spa, not the original station simulation: a matching station awards intake_manna * client_time karma and one
 // Nirvana client; correct_station is the wait, in seconds, before an unseated client leaves; a busy station refuses a
-// second client; a station whose type the client did not ask for is refused. A wish of Energy, Relax or Beauty (in the
-// station list or in type_queue) matches every station of that family. The location's start stations are always
-// placed. A later level also places each named station it asks for, and the best-paying station of each family it
-// asks for, on a free platform, so that level's own goals can be met. A client is drawn walking from the door to a
-// waiting spot, then to the station, then to the exit. The click still lands on the waiting spot, and service time
-// starts when the client is assigned, so the M4 timings stay put. Trauma, drinks, the nirvana room, workers and the
-// CPP_* scene verbs are not simulated.
+// second client. A station the client did not ask for is still refused, and it also spends patience and karma:
+// same family uses incorrect_station (percent of patience lost) and the archetype's not_station tip; a different
+// family uses not_type and not_type_station. A wish of Energy, Relax or Beauty (in the station list or in
+// type_queue) matches every station of that family. Easy and hard trauma, when the client XML is non-zero, shorten
+// that wait and apply the archetype's small_trauma / big_trauma tips. A Drink wish adds the archetype's water tip,
+// drink_bonus bonus0 percent of the station award, and drink1 seconds of service. The location's start stations are
+// always placed. A later level also places each named station it asks for, and the best-paying station of each
+// family it asks for, on a free platform, so that level's own goals can be met. A client is drawn walking from the
+// door to a waiting spot, then to the station, then to the exit. The click still lands on the waiting spot, and
+// service time starts when the client is assigned, so a correct seat keeps the M4 timings. The nirvana room, workers,
+// the drink bar, trauma sprites and the CPP_* scene verbs are not simulated.
 
 #include <functional>
 #include <optional>
@@ -38,6 +42,21 @@ struct SpaClient {
   double patience = 20;   // correct_station, seconds the client will wait
   std::vector<std::string> accepts;      // station ids (R4, E1, ...)
   std::vector<std::string> categories;   // Energy, Relax, Beauty: any station of that family
+  // Percent of remaining patience lost when a seat is refused. 0 keeps the old refuse-only path.
+  double incorrectStation = 0;  // same family, wrong station
+  double notType = 0;           // a different family
+  int easyTrauma[3] = {0, 0, 0};  // first, second, third wish; the max is the percent cut
+  int hardTrauma[3] = {0, 0, 0};
+  int notStationKarma = 0;    // archetype tips/negative not_station
+  int notTypeKarma = 0;       // not_type_station
+  int smallTraumaKarma = 0;   // small_trauma
+  int bigTraumaKarma = 0;     // big_trauma
+  double waitTrauma = 0;      // archetype wait_trauma, a cap on the easy-trauma wait
+  double waitHardTrauma = 0;  // wait_hard_trauma
+  bool wantsDrink = false;    // station list contains Drink
+  int drinkTip = 0;           // archetype positive water tip
+  int drinkBonusPct = 0;      // globals drink_bonus bonus0, percent of the station award
+  double drinkExtra = 0;      // archetype drink1, extra service seconds
 };
 
 struct SpaLevelPlan {
@@ -146,8 +165,9 @@ class SpaSim {
   const SpaLevelPlan& plan() const { return plan_; }
 
   // A click in scene pixels. True when it lands on a waiting client or a placed station (the scene should not also
-  // take it). Selecting a client, then a free matching station, assigns; a busy or wrong station stays as it is.
-  // A waiting client is hit at the waiting spot, including while still walking there.
+  // take it). Selecting a client, then a free matching station, assigns; a busy station stays busy. A wrong station
+  // is not seated: same family spends incorrect_station and not_station, a different family spends not_type and
+  // not_type_station. A waiting client is hit at the waiting spot, including while still walking there.
   bool press(float x, float y);
   bool hotspot(float x, float y) const;
 
@@ -187,6 +207,8 @@ class SpaSim {
     bool shown = false;
     double walkLeft = 0;
     double walkDur = 0;
+    double patience = 20;  // correct_station, shortened by trauma and a refused seat
+    bool traumaApplied = false;
     int logX = 0;
     int logY = 0;
     bool hasLog = false;
@@ -207,6 +229,8 @@ class SpaSim {
   bool nearestClient(float x, float y, int& index) const;
   bool nearestStation(float x, float y, int& index) const;
   void tryAssign(int client, int station);
+  void applyTrauma(std::size_t client);
+  void armPatience();
   static const char* phaseName(Phase phase);
 
   SpaLevelPlan plan_;

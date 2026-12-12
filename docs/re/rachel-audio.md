@@ -29,8 +29,10 @@ that covers two stems layers both (the mixer allows nine). Stems outside the win
 | `menu_music` | music-channel loop | `UI_Music1_3.ogg` (first sample; the menu arrangement has one stem) |
 | `nirvana_mode_N` | layered music loop | the Nirvana stem in that mode's window (`nirvana1.ogg` … `nirvana7.ogg`) |
 | `tokyo_mode_1`, `tokyo_mode_2` | layered music loop | `tokyo1.ogg`, `tokyo2.ogg` |
+| `tokyo_mode_3` | alias of `tokyo_mode_2` | `tokyo2.ogg` (no mode-3 clip in this CAD) |
 | `roman_mode_N`, `indian_mode_N`, `new_age_mode_N` | layered music loop | `romanN.ogg`, `indianN.ogg`, `newageN.ogg` |
 | `tropical_mode_1`, `tropical_mode_2` | layered music loop | `tropical1.ogg`, `tropical2.ogg` |
+| `tropical_mode_3` | alias of `tropical_mode_2` | `tropical2.ogg` (no mode-3 clip in this CAD) |
 | `stop_music` | stop | the music channel |
 | `stop_environments`, `stop_waves` | stop | the environment voice (unused by this table; beds are on the music channel) |
 | `stop_sfx` | stop | every looping SFX voice |
@@ -54,8 +56,11 @@ it is mode 3. Bamboo (`location00`) posts `nirvana_mode_N`. Tokyo, New Age, Asia
 `[rachel] music_range percent=<n> band=<0|1|2> <event>`.
 
 Bamboo uses the Nirvana arrangement rather than the EXE's location-0 trio, which is `tropical_mode_1..3`.
-`tropical_mode_3` is not in this CAD, so a Bamboo day that crosses range 2 would otherwise post an unknown
-name. `nirvana_mode_1` through `nirvana_mode_3` are in the bank, one stem each.
+`nirvana_mode_1` through `nirvana_mode_3` are in the bank, one stem each. `tokyo_mode_3` and
+`tropical_mode_3` are strings in the EXE and have no arrangement clip in this CAD. Posting either name
+plays that family's mode 2 and logs `[audio] tokyo_mode_3 alias tokyo_mode_2 (missing from CAD)` (the
+tropical line is the same shape). The table lookup for those two names stays empty; the alias is applied
+when the SoundEvent is posted. No sample is invented for them.
 
 ## Not simulated
 
@@ -63,8 +68,8 @@ These are silent or simplified. They are not reported as unknown events when the
 
 - Stems that sit outside a mode's window. They are the other modes of the same arrangement, not a skipped
   layer of this cue. Delays, envelopes, randomizers, repeaters, mutual exclusion and the VST plugins are not run.
-- `tokyo_mode_3` and `tropical_mode_3` are strings in the EXE and have no arrangement clip in this CAD, so a
-  `SoundEvent` of that name is unknown and silent. Nothing in this port invents a sample for them.
+- `tokyo_mode_3` and `tropical_mode_3` have no clip of their own. A post aliases to mode 2 of the same
+  family, as above. Nothing in this port invents a sample for them.
 - The nirvana room's own 7-step index (the EXE function that counts finished clients against a per-level vector
   and posts `nirvana_mode_1` .. `nirvana_mode_7`) is not run. The spa's three `music_range` bands are.
 - `stop_sfx` does not cut a one-shot that has already started. Looping SFX are tagged and do stop.

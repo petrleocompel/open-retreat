@@ -81,10 +81,13 @@ void addWish(std::vector<std::string>& into, const std::string& token) {
   into.push_back(token);
 }
 
-// Station list tokens are ids, except Energy / Relax / Beauty (a whole family) and Drink (not a station).
+// Station list tokens are ids, except Energy / Relax / Beauty (a whole family) and Drink (a tip, not a station).
 void readWishes(SpaClient& c, std::string_view stationList, const std::string& queue) {
   for (const std::string& token : splitTypes(stationList)) {
-    if (token == "Drink") continue;
+    if (token == "Drink") {
+      c.wantsDrink = true;
+      continue;
+    }
     addWish(isFamily(token) ? c.categories : c.accepts, token);
   }
   if (isFamily(queue)) addWish(c.categories, queue);
@@ -104,6 +107,41 @@ bool clientWants(const SpaClient& c, const std::string& type) {
   if (std::find(c.accepts.begin(), c.accepts.end(), type) != c.accepts.end()) return true;
   const char* family = stationFamily(type);
   return family[0] != '\0' && std::find(c.categories.begin(), c.categories.end(), family) != c.categories.end();
+}
+
+// A refused seat of the same family (they asked for R4 and were offered R1) is incorrect_station.
+// A different family is not_type. A family wish that matches is already a correct seat.
+bool sameFamilyWish(const SpaClient& c, const std::string& type) {
+  const char* family = stationFamily(type);
+  if (family[0] == '\0') return false;
+  for (const std::string& id : c.accepts)
+    if (std::strcmp(stationFamily(id), family) == 0) return true;
+  return false;
+}
+
+int traumaPeak(const int values[3]) { return std::max(values[0], std::max(values[1], values[2])); }
+
+// Easy trauma caps the wait at wait_trauma, then cuts that percent. Hard trauma does the same with
+// wait_hard_trauma on whatever remains. A zero peak leaves the wait alone.
+double patienceAfterTrauma(const SpaClient& c) {
+  double patience = c.patience;
+  const int easy = traumaPeak(c.easyTrauma);
+  const int hard = traumaPeak(c.hardTrauma);
+  if (easy > 0) {
+    if (c.waitTrauma > 0) patience = std::min(patience, c.waitTrauma);
+    patience = patience * (100.0 - std::min(easy, 100)) / 100.0;
+  }
+  if (hard > 0) {
+    if (c.waitHardTrauma > 0) patience = std::min(patience, c.waitHardTrauma);
+    patience = patience * (100.0 - std::min(hard, 100)) / 100.0;
+  }
+  return std::max(0.0, patience);
+}
+
+void readTrauma(const pugi::xml_node& node, int into[3]) {
+  into[0] = attrInt(node, "first", 0);
+  into[1] = attrInt(node, "second", 0);
+  into[2] = attrInt(node, "third", 0);
 }
 
 std::string wishText(const SpaClient& c) {
@@ -180,12 +218,41 @@ SpaLevelPlan readSpaLevel(std::string_view xml, std::string_view locationId, std
   assets::Xml doc;
   if (!doc.parse(xml)) return out;
 
+  struct Archetype {
+    int notStation = 0;
+    int notTypeStation = 0;
+    int smallTrauma = 0;
+    int bigTrauma = 0;
+    int water = 0;
+    double drink1 = 0;
+    double waitTrauma = 0;
+    double waitHardTrauma = 0;
+  };
+  std::map<std::string, Archetype> archetypes;
+  int drinkBonus0 = 0;
   std::map<std::string, std::pair<int, int>> timing;  // type -> client_time, intake_manna
   const auto readGlobals = [&](const pugi::xml_node& globals) {
     const pugi::xml_node music = childNamed(globals, "music");
     if (music) {
       if (!music.attribute("music_range_1").empty()) out.musicRange1 = music.attribute("music_range_1").as_int(out.musicRange1);
       if (!music.attribute("music_range_2").empty()) out.musicRange2 = music.attribute("music_range_2").as_int(out.musicRange2);
+    }
+    const pugi::xml_node bonus = childNamed(globals, "drink_bonus");
+    if (bonus && !bonus.attribute("bonus0").empty()) drinkBonus0 = bonus.attribute("bonus0").as_int(drinkBonus0);
+    for (pugi::xml_node kind = childNamed(globals, "clients").first_child(); kind; kind = kind.next_sibling()) {
+      if (kind.name()[0] == '\0') continue;
+      Archetype a;
+      a.drink1 = kind.attribute("drink1").as_double(0);
+      a.waitTrauma = kind.attribute("wait_trauma").as_double(0);
+      a.waitHardTrauma = kind.attribute("wait_hard_trauma").as_double(0);
+      const pugi::xml_node tips = kind.child("tips");
+      const pugi::xml_node neg = tips.child("negative");
+      a.notStation = attrInt(neg, "not_station", 0);
+      a.notTypeStation = attrInt(neg, "not_type_station", 0);
+      a.smallTrauma = attrInt(neg, "small_trauma", 0);
+      a.bigTrauma = attrInt(neg, "big_trauma", 0);
+      a.water = attrInt(tips.child("positive"), "water", 0);
+      archetypes[kind.name()] = a;
     }
     for (pugi::xml_node station = childNamed(globals, "stations").child("station"); station;
          station = station.next_sibling("station")) {
@@ -215,7 +282,25 @@ SpaLevelPlan readSpaLevel(std::string_view xml, std::string_view locationId, std
         SpaClient c;
         c.arrive = client.attribute("arrive_time").as_double(0);
         c.patience = client.child("correct_station").attribute("value").as_double(20);
+        c.incorrectStation = client.child("incorrect_station").attribute("value").as_double(0);
+        c.notType = client.child("not_type").attribute("value").as_double(0);
+        readTrauma(client.child("easy_trauma"), c.easyTrauma);
+        readTrauma(client.child("hard_trauma"), c.hardTrauma);
+        c.drinkBonusPct = drinkBonus0;
         readWishes(c, client.attribute("station").value(), client.attribute("type_queue").value());
+        std::string kind = client.attribute("type").value();
+        if (kind.empty()) kind = client.attribute("preferred").value();
+        if (const auto arch = archetypes.find(kind); arch != archetypes.end()) {
+          const Archetype& a = arch->second;
+          c.notStationKarma = a.notStation;
+          c.notTypeKarma = a.notTypeStation;
+          c.smallTraumaKarma = a.smallTrauma;
+          c.bigTraumaKarma = a.bigTrauma;
+          c.waitTrauma = a.waitTrauma;
+          c.waitHardTrauma = a.waitHardTrauma;
+          c.drinkTip = a.water;
+          c.drinkExtra = a.drink1;
+        }
         out.clients.push_back(std::move(c));
       }
       out.found = true;
@@ -269,7 +354,14 @@ std::vector<gfx::PointF> readWaitingPoints(std::string_view zoneXml) { return re
 
 SpaSim::SpaSim(SpaLevelPlan plan, std::function<void(const std::string&)> log, std::function<void(const std::string&)> cue)
     : plan_(std::move(plan)), log_(std::move(log)), cue_(std::move(cue)), runs_(plan_.clients.size()),
-      occupant_(plan_.stations.size(), -1) {}
+      occupant_(plan_.stations.size(), -1) {
+  armPatience();
+}
+
+void SpaSim::armPatience() {
+  for (std::size_t i = 0; i < runs_.size() && i < plan_.clients.size(); ++i)
+    runs_[i].patience = plan_.clients[i].patience;
+}
 
 void SpaSim::note(const std::string& line) {
   if (log_) log_(line);
@@ -344,6 +436,7 @@ void SpaSim::retry() {
     return;
   }
   for (ClientRun& r : runs_) r = {};
+  armPatience();
   std::fill(occupant_.begin(), occupant_.end(), -1);
   selected_ = -1;
   karma_ = 0;
@@ -484,9 +577,10 @@ void SpaSim::arriveAndWait() {
       r.shown = true;
       r.pos = arrivalPoint(i);
       note("[rachel] arrive client " + std::to_string(i) + " at " + secs(c.arrive) + "s wants " + wishText(c));
+      applyTrauma(i);
       beginWalk(i, waitPoint(i));
     }
-    if (r.phase == Phase::Waiting && time_ + 0.001 >= c.arrive + c.patience) {
+    if (r.phase == Phase::Waiting && time_ + 0.001 >= c.arrive + r.patience) {
       r.phase = Phase::Left;
       if (selected_ == static_cast<int>(i)) selected_ = -1;
       note("[rachel] leave client " + std::to_string(i) + " unserved");
@@ -585,6 +679,26 @@ void SpaSim::tryAssign(int client, int station) {
   const SpaStation& s = plan_.stations[static_cast<std::size_t>(station)];
   const SpaClient& c = plan_.clients[static_cast<std::size_t>(client)];
   if (!clientWants(c, s.type)) {
+    const bool sameFamily = sameFamilyWish(c, s.type);
+    const double cut = sameFamily ? c.incorrectStation : c.notType;
+    const int delta = sameFamily ? c.notStationKarma : c.notTypeKarma;
+    if (cut > 0.0 || delta != 0) {
+      const double before = r.patience;
+      const double loss = std::min(std::max(cut, 0.0), 100.0);
+      r.patience = before * (100.0 - loss) / 100.0;
+      karma_ += delta;
+      note(std::string("[rachel] ") + (sameFamily ? "incorrect_station" : "not_type") + " client " + std::to_string(client) +
+           " station " + s.type + " value=" + secs(cut) + " karma " + std::to_string(delta) + " patience " + secs(before) +
+           " -> " + secs(r.patience));
+      if (r.patience <= 0.05) {
+        r.phase = Phase::Left;
+        if (selected_ == client) selected_ = -1;
+        note("[rachel] leave client " + std::to_string(client) + " unserved");
+        departWalk(static_cast<std::size_t>(client));
+      }
+      hud();
+      return;
+    }
     note("[rachel] mismatch " + s.type + " rejected client " + std::to_string(client) + " wants " + wishText(c));
     return;
   }
@@ -594,15 +708,46 @@ void SpaSim::tryAssign(int client, int station) {
   }
   r.phase = Phase::Serving;
   r.station = station;
-  r.serveLeft = s.clientTime;
-  r.award = s.intakeManna * s.clientTime;
+  const int base = s.intakeManna * s.clientTime;
+  int extra = 0;
+  double extraTime = 0;
+  if (c.wantsDrink) {
+    extra = c.drinkTip;
+    if (c.drinkBonusPct != 0) extra += base * c.drinkBonusPct / 100;
+    extraTime = c.drinkExtra;
+  }
+  r.serveLeft = s.clientTime + extraTime;
+  r.award = base + extra;
   occupant_[static_cast<std::size_t>(station)] = client;
   selected_ = -1;
   if (s.placed) beginWalk(static_cast<std::size_t>(client), {s.x, s.y});
+  if (c.wantsDrink && (extra != 0 || extraTime > 0)) {
+    note("[rachel] drinks client " + std::to_string(client) + " water +" + std::to_string(c.drinkTip) + " bonus" +
+         std::to_string(c.drinkBonusPct) + " service +" + secs(extraTime) + "s karma +" + std::to_string(extra));
+  }
   char buf[96];
-  std::snprintf(buf, sizeof buf, "[rachel] assign client %d -> %s service=%ds", client, s.type.c_str(), s.clientTime);
+  std::snprintf(buf, sizeof buf, "[rachel] assign client %d -> %s service=%ds", client, s.type.c_str(),
+                static_cast<int>(std::lround(r.serveLeft)));
   note(buf);
   cue("client_place");
+}
+
+void SpaSim::applyTrauma(std::size_t client) {
+  if (client >= runs_.size()) return;
+  ClientRun& r = runs_[client];
+  if (r.traumaApplied) return;
+  r.traumaApplied = true;
+  const SpaClient& c = plan_.clients[client];
+  const int easy = traumaPeak(c.easyTrauma);
+  const int hard = traumaPeak(c.hardTrauma);
+  if (easy <= 0 && hard <= 0) return;
+  const double before = r.patience;
+  r.patience = patienceAfterTrauma(c);
+  const int delta = (easy > 0 ? c.smallTraumaKarma : 0) + (hard > 0 ? c.bigTraumaKarma : 0);
+  karma_ += delta;
+  note("[rachel] trauma client " + std::to_string(client) + " easy=" + std::to_string(easy) + " hard=" + std::to_string(hard) +
+       " patience " + secs(before) + " -> " + secs(r.patience) + " karma " + std::to_string(delta));
+  hud();
 }
 
 std::vector<SpaSim::SpaWalker> SpaSim::walkers() const {
@@ -803,6 +948,11 @@ bool SpaSim::restore(const SpaSnapshot& snap) {
     r.walking = c.walking;
     r.walkLeft = c.walkLeft;
     r.walkDur = c.walkDur;
+    r.patience = plan_.clients[i].patience;
+    if (r.phase != Phase::Scheduled) {
+      r.patience = patienceAfterTrauma(plan_.clients[i]);
+      r.traumaApplied = true;
+    }
     r.hasLog = true;
     r.logX = rounded(c.x);
     r.logY = rounded(c.y);

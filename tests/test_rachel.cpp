@@ -4,9 +4,12 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <string>
 
 #include "assets/AssetFS.h"
+#include "audio/Audio.h"
+#include "audio/EventTable.h"
 #include "audio/OggStream.h"
 #include "audio/Pcm.h"
 #include "games/Registry.h"
@@ -811,4 +814,187 @@ TEST_CASE("rachel spa: nirvana count crosses music_range and posts the next mode
   const std::size_t posted = cues.size();
   sim.syncMusic();
   CHECK(cues.size() == posted);
+}
+
+TEST_CASE("rachel spa: incorrect station, not_type, trauma and drinks change patience and karma") {
+  const char* xml =
+      "<configs><globals>"
+      "<stations>"
+      "<station id=\"R4\" client_time=\"10\" intake_manna=\"12\"/>"
+      "<station id=\"R1\" client_time=\"10\" intake_manna=\"18\"/>"
+      "<station id=\"E1\" client_time=\"10\" intake_manna=\"12\"/>"
+      "</stations>"
+      "<clients>"
+      "<housewife wait_trauma=\"20\" wait_hard_trauma=\"13\" drink1=\"20\">"
+      "<tips><negative not_station=\"-1\" not_type_station=\"-3\" small_trauma=\"-1\" big_trauma=\"-2\"/>"
+      "<positive water=\"6\"/></tips></housewife>"
+      "</clients>"
+      "<drink_bonus bonus0=\"30\"/>"
+      "</globals><locations><location id=\"location00\">"
+      "<start_stations><station type=\"R4\" cell=\"5\"/><station type=\"R1\" cell=\"1\"/>"
+      "<station type=\"E1\" cell=\"2\"/></start_stations>"
+      "<levels><level id=\"level00\"><day_time value=\"80\"/>"
+      "<clients>"
+      "<client type=\"housewife\" arrive_time=\"0\" station=\"R4\">"
+      "<correct_station value=\"20\"/><incorrect_station value=\"50\"/><not_type value=\"100\"/>"
+      "</client>"
+      "<client type=\"housewife\" arrive_time=\"0\" station=\"R4, Drink\">"
+      "<easy_trauma first=\"50\" second=\"40\" third=\"30\"/>"
+      "<correct_station value=\"20\"/><incorrect_station value=\"50\"/><not_type value=\"100\"/>"
+      "</client>"
+      "<client type=\"housewife\" arrive_time=\"0\" station=\"R4\">"
+      "<hard_trauma first=\"40\" second=\"0\" third=\"0\"/>"
+      "<correct_station value=\"20\"/><incorrect_station value=\"50\"/><not_type value=\"100\"/>"
+      "</client>"
+      "</clients>"
+      "<goals><client_nirvana value=\"3\"/><karma value=\"10\"/></goals>"
+      "</level></levels></location></locations></configs>";
+
+  const games::rachel::SpaLevelPlan plan = games::rachel::readSpaLevel(xml, "location00", "level00");
+  REQUIRE(plan.clients.size() == 3);
+  CHECK(plan.clients[0].incorrectStation == doctest::Approx(50));
+  CHECK(plan.clients[0].notType == doctest::Approx(100));
+  CHECK(plan.clients[0].notStationKarma == -1);
+  CHECK(plan.clients[0].notTypeKarma == -3);
+  CHECK_FALSE(plan.clients[0].wantsDrink);
+  CHECK(plan.clients[1].wantsDrink);
+  CHECK(plan.clients[1].drinkTip == 6);
+  CHECK(plan.clients[1].drinkBonusPct == 30);
+  CHECK(plan.clients[1].drinkExtra == doctest::Approx(20));
+  CHECK(plan.clients[1].easyTrauma[0] == 50);
+  CHECK(plan.clients[1].smallTraumaKarma == -1);
+  CHECK(plan.clients[1].waitTrauma == doctest::Approx(20));
+  CHECK(plan.clients[2].hardTrauma[0] == 40);
+  CHECK(plan.clients[2].bigTraumaKarma == -2);
+  CHECK(plan.clients[2].waitHardTrauma == doctest::Approx(13));
+
+  auto run = [&](games::rachel::SpaLevelPlan p) {
+    p.waiting = {{10, 10}};
+    auto lines = std::make_shared<std::vector<std::string>>();
+    games::rachel::SpaSim sim(std::move(p), [lines](const std::string& line) { lines->push_back(line); });
+    sim.placeStation("R4", 100, 100);
+    sim.placeStation("R1", 200, 100);
+    sim.placeStation("E1", 300, 100);
+    sim.start();
+    sim.tick(0.05);
+    return std::pair{std::move(sim), lines};
+  };
+
+  {
+    games::rachel::SpaLevelPlan one = plan;
+    one.clients.resize(1);
+    one.goals.clients = 1;
+    auto [sim, held] = run(one);
+    const std::vector<std::string>& lines = *held;
+    CHECK(sim.press(10, 10));
+    CHECK(sim.press(200, 100));  // R1 is Relax, not the R4 they asked for
+    CHECK(sim.karma() == -1);
+    bool penalty = false, assigned = false;
+    for (const std::string& line : lines) {
+      penalty = penalty || line.find("[rachel] incorrect_station client 0 station R1 value=50 karma -1 patience 20 -> 10") != std::string::npos;
+      assigned = assigned || line.find("assign client 0 -> R1") != std::string::npos;
+    }
+    CHECK(penalty);
+    CHECK_FALSE(assigned);
+    CHECK(sim.press(100, 100));
+    sim.tick(10);
+    CHECK(sim.karma() == 119);
+    CHECK(sim.nirvana() == 1);
+  }
+
+  {
+    games::rachel::SpaLevelPlan one = plan;
+    one.clients = {plan.clients[0]};
+    one.goals.clients = 1;
+    auto [sim, held] = run(one);
+    const std::vector<std::string>& lines = *held;
+    CHECK(sim.press(10, 10));
+    CHECK(sim.press(300, 100));  // Energy is the wrong family
+    CHECK(sim.karma() == -3);
+    bool penalty = false, left = false;
+    for (const std::string& line : lines) {
+      penalty = penalty || line.find("[rachel] not_type client 0 station E1 value=100 karma -3 patience 20 -> 0") != std::string::npos;
+      left = left || line.find("[rachel] leave client 0 unserved") != std::string::npos;
+    }
+    CHECK(penalty);
+    CHECK(left);
+    CHECK(sim.nirvana() == 0);
+  }
+
+  {
+    games::rachel::SpaLevelPlan one = plan;
+    one.clients = {plan.clients[1]};
+    one.goals.clients = 1;
+    one.goals.karma = 1;
+    auto [sim, held] = run(one);
+    const std::vector<std::string>& lines = *held;
+    bool trauma = false, drinks = false;
+    for (const std::string& line : lines) {
+      trauma = trauma || line.find("[rachel] trauma client 0 easy=50 hard=0 patience 20 -> 10 karma -1") != std::string::npos;
+      drinks = drinks || line.find("[rachel] drinks ") != std::string::npos;
+    }
+    CHECK(trauma);
+    CHECK(sim.karma() == -1);
+    CHECK(sim.press(10, 10));
+    CHECK(sim.press(100, 100));
+    bool service = false;
+    for (const std::string& line : lines) {
+      drinks = drinks || line.find("[rachel] drinks client 0 water +6 bonus30 service +20s karma +42") != std::string::npos;
+      service = service || line.find("[rachel] assign client 0 -> R4 service=30s") != std::string::npos;
+    }
+    CHECK(drinks);
+    CHECK(service);
+    sim.tick(30);
+    CHECK(sim.karma() == 161);  // -1 trauma, then 120 + 6 + 30% of 120
+    CHECK(sim.nirvana() == 1);
+  }
+
+  {
+    games::rachel::SpaLevelPlan one = plan;
+    one.clients = {plan.clients[2]};
+    auto [sim, held] = run(one);
+    const std::vector<std::string>& lines = *held;
+    bool trauma = false;
+    for (const std::string& line : lines)
+      trauma = trauma || line.find("[rachel] trauma client 0 easy=0 hard=40 patience 20 -> 7.8 karma -2") != std::string::npos;
+    CHECK(trauma);
+    CHECK(sim.karma() == -2);
+  }
+}
+
+TEST_CASE("rachel audio: tokyo_mode_3 and tropical_mode_3 alias to mode 2") {
+  choco::audio::EventDef tokyo;
+  tokyo.name = "tokyo_mode_2";
+  tokyo.kind = choco::audio::Kind::Music;
+  tokyo.group = choco::audio::Group::Music;
+  tokyo.music.present = true;
+  tokyo.music.loop = true;
+  tokyo.files = {"tokyo2.ogg"};
+  tokyo.fileRes = {{"cadi/audio/tokyo2.ogg", {}}};
+  tokyo.music.layers = {"tokyo2.ogg"};
+  tokyo.fadeMs = 800;
+  tokyo.srcFadeMs = 700;
+  choco::audio::EventDef tropical = tokyo;
+  tropical.name = "tropical_mode_2";
+  tropical.files = {"tropical2.ogg"};
+  tropical.fileRes = {{"cadi/audio/tropical2.ogg", {}}};
+  tropical.music.layers = {"tropical2.ogg"};
+  choco::audio::EventTable table({tokyo, tropical});
+  CHECK(table.lookup("tokyo_mode_3") == nullptr);
+  CHECK(table.lookup("tropical_mode_3") == nullptr);
+
+  std::vector<std::string> lines;
+  choco::audio::Audio audio([](const std::string&) -> std::optional<choco::audio::SoundCache::Bytes> { return std::nullopt; },
+                            table, [&](const std::string& line) { lines.push_back(line); });
+  audio.event("tokyo_mode_3");
+  audio.event("tropical_mode_3");
+  int tokyoAlias = 0, tropicalAlias = 0, unknown = 0;
+  for (const std::string& line : lines) {
+    tokyoAlias += line == "[audio] tokyo_mode_3 alias tokyo_mode_2 (missing from CAD)";
+    tropicalAlias += line == "[audio] tropical_mode_3 alias tropical_mode_2 (missing from CAD)";
+    unknown += line.find("unknown event") != std::string::npos;
+  }
+  CHECK(tokyoAlias == 1);
+  CHECK(tropicalAlias == 1);
+  CHECK(unknown == 0);
 }
