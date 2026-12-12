@@ -6,10 +6,15 @@ Headless runs log the same play and stop lines. Music streams are not decoded th
 oneshots are decoded. A unit test decodes the UI cue, the service cue and one frame of the bed.
 """
 import argparse
+import os
 import re
 import shutil
 import subprocess
 from pathlib import Path
+
+def _timeout(seconds):
+    return float(seconds) * float(os.environ.get("RACHEL_CHECK_TIMEOUT_SCALE", "1"))
+
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--openconche", type=Path, required=True)
@@ -51,7 +56,7 @@ def run(name, steps, timeout):
     script.write_text("\n".join(steps) + "\n", encoding="utf-8")
     cmd = [str(args.openconche.resolve()), "--assets", str(assets), "--userdir", str(user),
            "--headless", "--script", str(script), "--log", str(log), "--log-input"]
-    subprocess.run(cmd, check=True, timeout=timeout, cwd=user, stdout=subprocess.DEVNULL)
+    subprocess.run(cmd, check=True, timeout=_timeout(timeout), cwd=user, stdout=subprocess.DEVNULL)
     text = log.read_text(encoding="utf-8", errors="replace")
     for image in user.glob("*.png"):
         image.replace(out / image.name)

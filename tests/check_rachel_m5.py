@@ -1,9 +1,14 @@
 """Rachel's Retreat M5. Finish a level as Avery, change the sound option, cancel quit, then
 confirm quit. Relaunch restores Continue and the option. Blair has no progress; Avery's remains."""
 import argparse
+import os
 from pathlib import Path
 import shutil
 import subprocess
+
+def _timeout(seconds):
+    return float(seconds) * float(os.environ.get("RACHEL_CHECK_TIMEOUT_SCALE", "1"))
+
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--openconche", type=Path, required=True)
@@ -52,7 +57,7 @@ def run(name, steps, timeout):
     script.write_text("\n".join(steps) + "\n", encoding="utf-8")
     cmd = [str(args.openconche.resolve()), "--assets", str(assets), "--userdir", str(user),
            "--headless", "--script", str(script), "--log", str(log), "--log-input"]
-    subprocess.run(cmd, check=True, timeout=timeout, cwd=user, stdout=subprocess.DEVNULL)
+    subprocess.run(cmd, check=True, timeout=_timeout(timeout), cwd=user, stdout=subprocess.DEVNULL)
     text = log.read_text(encoding="utf-8", errors="replace")
     for image in user.glob("*.png"):
         image.replace(out / image.name)

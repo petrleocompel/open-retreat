@@ -1,3 +1,6 @@
 build/
 __pycache__/
 .DS_Store
+
+# Docker Linux matrix trees (port/check_m7_linux_docker.sh)
+build-linux-*/

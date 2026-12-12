@@ -1,9 +1,14 @@
 """Rachel's Retreat M2. Exercise Play through actual window input, then restart with the same profile."""
 import argparse
+import os
 from pathlib import Path
 import re
 import subprocess
 import tempfile
+
+def _timeout(seconds):
+    return float(seconds) * float(os.environ.get("RACHEL_CHECK_TIMEOUT_SCALE", "1"))
+
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--openconche", type=Path, required=True)
@@ -34,7 +39,7 @@ def run(user, first):
     script.write_text("\n".join(steps) + "\n", encoding="utf-8")
     cmd = [args.openconche.resolve(), "--assets", args.assets.resolve(), "--userdir", user,
            "--headless", "--script", script, "--log", log, "--log-input"]
-    subprocess.run(cmd, check=True, timeout=60, cwd=user, stdout=subprocess.DEVNULL)
+    subprocess.run(cmd, check=True, timeout=_timeout(60), cwd=user, stdout=subprocess.DEVNULL)
     text = log.read_text(encoding="utf-8", errors="replace")
 
     def require(ok, message):

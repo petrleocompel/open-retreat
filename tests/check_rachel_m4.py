@@ -1,9 +1,14 @@
 """Rachel's Retreat M4. One Bamboo Island level: load the scene, serve three clients, win once,
 fail once, retry, and return to the map. A busy station rejects the client already in service."""
 import argparse
+import os
 from pathlib import Path
 import subprocess
 import tempfile
+
+def _timeout(seconds):
+    return float(seconds) * float(os.environ.get("RACHEL_CHECK_TIMEOUT_SCALE", "1"))
+
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--openconche", type=Path, required=True)
@@ -54,7 +59,7 @@ script.write_text("\n".join(steps) + "\n", encoding="utf-8")
 with tempfile.TemporaryDirectory(dir=out) as profile:
     cmd = [str(args.openconche.resolve()), "--assets", str(args.assets.resolve()), "--userdir", profile,
            "--headless", "--script", str(script), "--log", str(log), "--log-input"]
-    subprocess.run(cmd, check=True, timeout=240, cwd=profile, stdout=subprocess.DEVNULL)
+    subprocess.run(cmd, check=True, timeout=_timeout(240), cwd=profile, stdout=subprocess.DEVNULL)
     text = log.read_text(encoding="utf-8", errors="replace")
     for image in Path(profile).glob("*.png"):
         image.replace(out / image.name)
