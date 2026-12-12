@@ -1391,14 +1391,19 @@ bool SpaSim::press(float x, float y) {
   int client = -1, station = -1;
   const bool onClient = nearestClient(x, y, client);
   const bool onStation = nearestStation(x, y, station);
+  // Waiting spots can sit inside a station radius (Tokyo R6 vs client 4). With a client already
+  // selected, the station click wins so a scripted seat is not swallowed as another select.
+  if (onStation && selected_ >= 0) {
+    tryAssign(selected_, station);
+    return true;
+  }
   if (onClient) {
     selected_ = client;
     note("[rachel] select client " + std::to_string(client));
     return true;
   }
   if (onStation) {
-    if (selected_ < 0) note("[rachel] station " + plan_.stations[static_cast<std::size_t>(station)].type + " needs a client");
-    else tryAssign(selected_, station);
+    note("[rachel] station " + plan_.stations[static_cast<std::size_t>(station)].type + " needs a client");
     return true;
   }
   return false;

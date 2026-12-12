@@ -199,6 +199,30 @@ TEST_CASE("rachel spa: config, busy station, service, win, failure, retry, stop"
   CHECK(sim.time() == doctest::Approx(4.05));
   CHECK(sim.end() == games::rachel::SpaEnd::Win);
 
+  // A waiting spot inside a station radius: select, then the same click assigns.
+  {
+    games::rachel::SpaLevelPlan overlap;
+    overlap.goals.clients = 1;
+    overlap.goals.karma = 100;
+    overlap.daySeconds = 30;
+    overlap.clients.push_back({0, 20, {"R6"}, {}});
+    overlap.stations.push_back({"R6", 5, 2, 50});
+    overlap.waiting = {{508, 256}};
+    std::vector<std::string> olines;
+    games::rachel::SpaSim osim(overlap, [&](const std::string& line) { olines.push_back(line); });
+    osim.placeStation("R6", 508, 247);
+    osim.start();
+    osim.tick(0.05);
+    CHECK(osim.press(518, 256));
+    CHECK(osim.press(508, 247));
+    osim.tick(2);
+    CHECK(osim.nirvana() == 1);
+    CHECK(osim.end() == games::rachel::SpaEnd::Win);
+    bool assigned = false;
+    for (const std::string& line : olines) assigned = assigned || line.find("assign client 0 -> R6") != std::string::npos;
+    CHECK(assigned);
+  }
+
   int wins = 0, busy = 0, mismatch = 0;
   for (const std::string& line : lines) {
     wins += line.find("[rachel] win ") == 0;
