@@ -165,6 +165,30 @@ void furnitureTable(ScriptContext& ctx, std::string id, std::string tier) {
   if (auto* game = controller(ctx)) game->onFurnitureTable(id, tier);
 }
 
+void drinkDown(ScriptContext& ctx, std::string deviceId) {
+  if (auto* game = controller(ctx)) game->onDrinkDown(deviceId);
+}
+
+void clickWaterDevice(ScriptContext& ctx) {
+  if (auto* game = controller(ctx)) game->onClickDrinkDevice(DrinkKind::Water);
+}
+
+void clickJuiceDevice(ScriptContext& ctx) {
+  if (auto* game = controller(ctx)) game->onClickDrinkDevice(DrinkKind::Juice);
+}
+
+void clickTeaDevice(ScriptContext& ctx) {
+  if (auto* game = controller(ctx)) game->onClickDrinkDevice(DrinkKind::Tea);
+}
+
+void endWorkJuice(ScriptContext& ctx) {
+  if (auto* game = controller(ctx)) game->onEndWorkDrink(DrinkKind::Juice);
+}
+
+void endWorkTea(ScriptContext& ctx) {
+  if (auto* game = controller(ctx)) game->onEndWorkDrink(DrinkKind::Tea);
+}
+
 void winLevel(ScriptContext& ctx) {
   if (auto* game = controller(ctx)) game->onWin();
 }
@@ -422,6 +446,12 @@ class RachelModule : public script::GameModule {
     script::bind<cleanButtonDown>(L, ctx, "OnCleanButtonDown");
     script::bind<furnitureChair>(L, ctx, "OnFurnitureChair");
     script::bind<furnitureTable>(L, ctx, "OnFurnitureTable");
+    script::bind<drinkDown>(L, ctx, "OnDrinkDown");
+    script::bind<clickWaterDevice>(L, ctx, "OnClickWaterDevice");
+    script::bind<clickJuiceDevice>(L, ctx, "OnClickJuiceDevice");
+    script::bind<clickTeaDevice>(L, ctx, "OnClickTeaDevice");
+    script::bind<endWorkJuice>(L, ctx, "OnEndWorkJuice");
+    script::bind<endWorkTea>(L, ctx, "OnEndWorkTea");
     script::bind<winLevel>(L, ctx, "Win");
     script::bind<exitLevel>(L, ctx, "OnExit");
     script::bind<leaveToMap>(L, ctx, "OnExitToMap");
@@ -464,7 +494,6 @@ class RachelModule : public script::GameModule {
           "OnStartTabsMoveDown",
           "OnScrollLeft",
           "OnScrollRight",
-          "OnDrinkDown",
           "OnGoalStarComplete",
           "OnTextEffectCompleted",
           "OnCompliteBonusEffect",

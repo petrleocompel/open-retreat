@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "games/rachel/LevelGoals.h"
+#include "games/rachel/SpaLevel.h"
 #include "gfx/Renderer.h"
 
 namespace choco::script {
@@ -81,6 +82,9 @@ class GameController {
   void onCleanButtonDown();
   void onFurnitureChair(const std::string& id, const std::string& tier);
   void onFurnitureTable(const std::string& id, const std::string& tier);
+  void onDrinkDown(const std::string& deviceId);
+  void onClickDrinkDevice(DrinkKind kind);
+  void onEndWorkDrink(DrinkKind kind);
   std::string levelSummary() const;
   // InitPreLevelWindow: fills the open pre-level dialog from the selected level.
   void initPreLevelWindow();

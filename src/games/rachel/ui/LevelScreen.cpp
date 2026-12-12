@@ -239,6 +239,18 @@ void LevelScreen::drawClients(gfx::Renderer& r, gfx::PointF origin, float alpha)
     r.fillRect({at.x - 6, at.y - 28, 12, 22}, {0.93f, 0.45f, 0.22f, alpha}, gfx::Blend::Normal);
     r.fillRect({at.x - 5, at.y - 36, 10, 10}, {0.98f, 0.82f, 0.55f, alpha}, gfx::Blend::Normal);
   }
+  // R6 incident / wish markers (colored dots). Full TClient sprites stay R12.
+  for (const SpaSim::ClientSprite& sp : sim_->sprites()) {
+    const gfx::PointF at{origin.x + sp.x, origin.y + sp.y};
+    gfx::ColorF color{0.95f, 0.85f, 0.2f, alpha};
+    if (sp.kind == "trauma_easy") color = {0.95f, 0.55f, 0.15f, alpha};
+    else if (sp.kind == "trauma_hard") color = {0.9f, 0.15f, 0.15f, alpha};
+    else if (sp.kind == "question") color = {0.4f, 0.7f, 1.f, alpha};
+    else if (sp.kind == "sleep") color = {0.55f, 0.55f, 0.85f, alpha};
+    else if (sp.kind == "personal_nirvana") color = {0.7f, 0.35f, 0.9f, alpha};
+    else if (sp.kind == "wish") color = {0.25f, 0.85f, 0.95f, alpha};
+    r.fillRect({at.x - 5, at.y - 5, 10, 10}, color, gfx::Blend::Normal);
+  }
 }
 
 void LevelScreen::refreshHud() {
@@ -449,6 +461,42 @@ void LevelScreen::onFurnitureChair(const std::string& id, const std::string& tie
 
 void LevelScreen::onFurnitureTable(const std::string& id, const std::string& tier) {
   if (sim_) sim_->buyFurnitureTable(id, tier);
+}
+
+void LevelScreen::revealDrink(DrinkKind kind) {
+  Scene* level = scene();
+  if (!level) return;
+  const char* id = kind == DrinkKind::Water ? "water_device" : kind == DrinkKind::Juice ? "juice_device" : "tea_device";
+  if (SceneObject* drink = level->find(id)) {
+    drink->visible = true;
+    if (drink->doc().state("bilded")) level->setState(*drink, "bilded");
+    else if (drink->doc().state("init")) level->setState(*drink, "init");
+  }
+}
+
+void LevelScreen::onDrinkDown(const std::string& deviceId) {
+  if (!sim_) {
+    log("[rachel] OnDrinkDown ignored");
+    return;
+  }
+  sim_->onDrinkDown(deviceId);
+  if (deviceId.find("juice") != std::string::npos) revealDrink(DrinkKind::Juice);
+  else if (deviceId.find("tea") != std::string::npos) revealDrink(DrinkKind::Tea);
+  else revealDrink(DrinkKind::Water);
+}
+
+void LevelScreen::onClickDrinkDevice(DrinkKind kind) {
+  if (sim_) {
+    sim_->onClickDrinkDevice(kind);
+    revealDrink(kind);
+  } else {
+    log("[rachel] OnClickDrinkDevice ignored");
+  }
+}
+
+void LevelScreen::onEndWorkDrink(DrinkKind kind) {
+  if (sim_) sim_->onEndWorkDrink(kind);
+  else log("[rachel] OnEndWorkDrink ignored");
 }
 
 std::string LevelScreen::retreatRel() const {

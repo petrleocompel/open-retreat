@@ -51,10 +51,14 @@ class LevelScreen : public SceneScreen {
   void onCleanButtonDown();
   void onFurnitureChair(const std::string& id, const std::string& tier);
   void onFurnitureTable(const std::string& id, const std::string& tier);
+  void onDrinkDown(const std::string& deviceId);
+  void onClickDrinkDevice(DrinkKind kind);
+  void onEndWorkDrink(DrinkKind kind);
   // Commit live retreat equipment/purse after a win (same location, next day).
   void commitRetreat();
 
  private:
+  void revealDrink(DrinkKind kind);
   std::string retreatRel() const;
   void loadOrSeedRetreat();
   void saveRetreat(const RetreatState& state);

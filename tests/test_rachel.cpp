@@ -1169,6 +1169,8 @@ TEST_CASE("rachel spa: incorrect station, not_type, trauma and drinks change pat
     one.clients = {plan.clients[1]};
     one.goals.clients = 1;
     one.goals.karma = 1;
+    one.drinkCost[0] = 0;
+    one.purse = 1000;
     auto [sim, held] = run(one);
     const std::vector<std::string>& lines = *held;
     bool trauma = false, drinks = false;
@@ -1178,13 +1180,21 @@ TEST_CASE("rachel spa: incorrect station, not_type, trauma and drinks change pat
     }
     CHECK(trauma);
     CHECK(sim.karma() == -1);
-    CHECK(sim.press(10, 10));
+    // R6: buy water, wait for build, order drink, then seat — bonuses come from the served drink.
+    sim.onDrinkDown("water_device");
+    sim.tick(2.5);
+    CHECK(sim.press(10, 10));  // selects and calls trauma help
+    sim.tick(5.1);             // time_when_trauma resolve
+    CHECK(sim.press(10, 10));  // re-select after help
+    sim.onClickDrinkDevice(games::rachel::DrinkKind::Water);
     CHECK(sim.press(100, 100));
-    bool service = false;
+    bool service = false, order = false;
     for (const std::string& line : lines) {
+      order = order || line.find("[rachel] drink order client 0 water") != std::string::npos;
       drinks = drinks || line.find("[rachel] drinks client 0 water +6 bonus30 service +20s karma +42") != std::string::npos;
       service = service || line.find("[rachel] assign client 0 -> R4 service=30s") != std::string::npos;
     }
+    CHECK(order);
     CHECK(drinks);
     CHECK(service);
     sim.tick(30);
@@ -1202,6 +1212,144 @@ TEST_CASE("rachel spa: incorrect station, not_type, trauma and drinks change pat
       trauma = trauma || line.find("[rachel] trauma client 0 easy=0 hard=40 patience 20 -> 7.8 karma -2") != std::string::npos;
     CHECK(trauma);
     CHECK(sim.karma() == -2);
+  }
+}
+
+TEST_CASE("rachel spa: R6 juice tea trauma assist and timeout") {
+  auto make = [](const char* clientsXml) {
+    const std::string full =
+        std::string("<configs><globals>"
+                    "<stations><station id=\"R4\" client_time=\"10\" intake_manna=\"12\"/></stations>"
+                    "<drinks><water cost=\"0\"/><juice cost=\"0\"/><tea cost=\"0\"/></drinks>"
+                    "<drink_bonus bonus0=\"30\" bonus1=\"50\" bonus2=\"75\"/>"
+                    "<rachel time_when_help=\"2\" time_when_trauma=\"2\"/>"
+                    "<clients>"
+                    "<housewife wait_trauma=\"20\" wait_hard_trauma=\"20\" wait_fail=\"5\" drink1=\"20\" drink2=\"25\" "
+                    "drink3=\"35\">"
+                    "<tips><negative small_trauma=\"-1\" big_trauma=\"-2\"/>"
+                    "<positive water=\"6\" juice=\"9\" tea=\"18\"/></tips></housewife>"
+                    "</clients>"
+                    "<assistant assistant_cost=\"0\" salary=\"0\" time_salary=\"60\"/>"
+                    "</globals><locations><location id=\"location00\">"
+                    "<manna value=\"1000\"/>"
+                    "<assistants start_count=\"0\" max_count=\"2\"/>"
+                    "<start_stations><station type=\"R4\" cell=\"5\"/></start_stations>"
+                    "<levels><level id=\"level00\"><day_time value=\"120\"/>"
+                    "<assistant max_count=\"2\" allow_employ=\"1\"/>"
+                    "<drinks max_simultaneous=\"2\" max_in_level=\"10\"/>") +
+        clientsXml +
+        "<goals><client_nirvana value=\"1\"/><karma value=\"1\"/></goals>"
+        "</level></levels></location></locations></configs>";
+    games::rachel::SpaLevelPlan plan = games::rachel::readSpaLevel(full, "location00", "level00");
+    plan.waiting = {{10, 10}};
+    return plan;
+  };
+
+  // Juice + tea order with distinct bonuses on seat.
+  {
+    games::rachel::SpaLevelPlan plan = make(
+        "<clients><client type=\"housewife\" arrive_time=\"0\" station=\"R4, Drink\">"
+        "<correct_station value=\"60\"/></client></clients>");
+    CHECK(plan.drinkBonus[1] == 50);
+    CHECK(plan.clients[0].drinkTipJuice == 9);
+    CHECK(plan.clients[0].drinkTipTea == 18);
+    // Keep meter below Ready so the client returns for a second drink order.
+    armOneServiceLoop(plan, 4);
+    plan.gongDelay = 15;
+    std::vector<std::string> lines;
+    games::rachel::SpaSim sim(std::move(plan), [&](const std::string& line) { lines.push_back(line); });
+    sim.placeStation("R4", 100, 100);
+    sim.start();
+    sim.tick(0.05);
+    sim.onDrinkDown("juice_device");
+    sim.tick(2.5);
+    sim.onClickDrinkDevice(games::rachel::DrinkKind::Juice);
+    sim.tick(2.1);
+    CHECK(sim.press(10, 10));
+    sim.onClickDrinkDevice(games::rachel::DrinkKind::Juice);
+    CHECK(sim.press(100, 100));
+    bool juice = false, juiceBonus = false;
+    for (const std::string& line : lines) {
+      juice = juice || line.find("[rachel] drink order client 0 juice") != std::string::npos;
+      juiceBonus = juiceBonus || line.find("[rachel] drinks client 0 juice +9 bonus50") != std::string::npos;
+    }
+    CHECK(juice);
+    CHECK(juiceBonus);
+    sim.tick(40);
+    sim.onDrinkDown("tea_device");
+    sim.tick(2.5);
+    sim.onClickDrinkDevice(games::rachel::DrinkKind::Tea);
+    sim.tick(3.1);
+    CHECK(sim.press(10, 10));
+    sim.onClickDrinkDevice(games::rachel::DrinkKind::Tea);
+    bool tea = false;
+    for (const std::string& line : lines)
+      tea = tea || line.find("[rachel] drink order client 0 tea") != std::string::npos;
+    CHECK(tea);
+    const games::rachel::SpaSnapshot snap = sim.capture("location00", "level00");
+    CHECK(snap.version == 3);
+    CHECK(snap.drinkOwned[1] == 1);
+    CHECK(snap.drinkOwned[2] == 1);
+    const int karmaBefore = sim.karma();
+    games::rachel::SpaLevelPlan againPlan = make(
+        "<clients><client type=\"housewife\" arrive_time=\"0\" station=\"R4, Drink\">"
+        "<correct_station value=\"60\"/></client></clients>");
+    games::rachel::SpaSim again(std::move(againPlan), [&](const std::string& line) { lines.push_back(line); });
+    again.placeStation("R4", 100, 100);
+    REQUIRE(again.restore(snap));
+    CHECK(again.karma() == karmaBefore);
+    CHECK(again.drinkOwned(games::rachel::DrinkKind::Tea));
+  }
+
+  // Easy trauma + assistant help.
+  {
+    games::rachel::SpaLevelPlan plan = make(
+        "<clients><client type=\"housewife\" arrive_time=\"0\" station=\"R4\">"
+        "<easy_trauma first=\"50\" second=\"0\" third=\"0\"/>"
+        "<correct_station value=\"40\"/></client></clients>");
+    armOneServiceLoop(plan);
+    std::vector<std::string> lines;
+    games::rachel::SpaSim sim(std::move(plan), [&](const std::string& line) { lines.push_back(line); });
+    sim.placeStation("R4", 100, 100);
+    sim.start();
+    sim.tick(0.05);
+    sim.onHireAssistantDown();
+    CHECK(sim.press(10, 10));
+    bool assisted = false, easySprite = false;
+    for (const std::string& line : lines) {
+      assisted = assisted || line.find("[rachel] trauma assisted client 0") != std::string::npos;
+      easySprite = easySprite || line.find("[rachel] sprite client 0 trauma_easy") != std::string::npos;
+    }
+    CHECK(easySprite);
+    CHECK(assisted);
+    sim.tick(2.1);
+    bool resolved = false;
+    for (const std::string& line : lines)
+      resolved = resolved || line.find("[rachel] trauma resolved client 0") != std::string::npos;
+    CHECK(resolved);
+  }
+
+  // Hard trauma timeout.
+  {
+    games::rachel::SpaLevelPlan plan = make(
+        "<clients><client type=\"housewife\" arrive_time=\"0\" station=\"R4\">"
+        "<hard_trauma first=\"40\" second=\"0\" third=\"0\"/>"
+        "<correct_station value=\"40\"/></client></clients>");
+    armOneServiceLoop(plan);
+    std::vector<std::string> lines;
+    games::rachel::SpaSim sim(std::move(plan), [&](const std::string& line) { lines.push_back(line); });
+    sim.placeStation("R4", 100, 100);
+    sim.start();
+    sim.tick(0.05);
+    bool hardSprite = false;
+    for (const std::string& line : lines)
+      hardSprite = hardSprite || line.find("[rachel] sprite client 0 trauma_hard") != std::string::npos;
+    CHECK(hardSprite);
+    sim.tick(6);
+    bool timeout = false;
+    for (const std::string& line : lines)
+      timeout = timeout || line.find("[rachel] trauma timeout client 0") != std::string::npos;
+    CHECK(timeout);
   }
 }
 
@@ -1385,12 +1533,13 @@ TEST_CASE("rachel spa: mid-day snapshot restores staff, purse and payday epoch")
   CHECK(sim.assistants() == 1);
   CHECK(sim.purse() == 3100);
   const games::rachel::SpaSnapshot taken = sim.capture("location00", "level00");
-  CHECK(taken.version == 2);
+  CHECK(taken.version == 3);
   CHECK(taken.workers == 1);
   CHECK(taken.assistants == 1);
   CHECK(taken.purse == 3100);
   const std::string text = games::rachel::writeSpaSnapshot(taken);
-  CHECK(text.find("rachel-spa 2\n") == 0);
+  CHECK(text.find("rachel-spa 3\n") == 0);
+  CHECK(text.find("drinks owned=") != std::string::npos);
   CHECK(text.find("workers 1\n") != std::string::npos);
   CHECK(text.find("worker_epoch ") != std::string::npos);
   const std::optional<games::rachel::SpaSnapshot> back = games::rachel::readSpaSnapshot(text);

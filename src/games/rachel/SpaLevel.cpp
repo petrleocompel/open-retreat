@@ -291,13 +291,18 @@ SpaLevelPlan readSpaLevel(std::string_view xml, std::string_view locationId, std
     int smallTrauma = 0;
     int bigTrauma = 0;
     int water = 0;
+    int juice = 0;
+    int tea = 0;
     int assist = 0;
     int mentor = 0;
     int effectNirvana = 0;
     double sootersStation = 0;
     double drink1 = 0;
+    double drink2 = 0;
+    double drink3 = 0;
     double waitTrauma = 0;
     double waitHardTrauma = 0;
+    double waitFail = 0;
     int startNirvana = 4;
     double waitNextWish1 = 2;
     double waitNextWish2 = 4;
@@ -306,7 +311,6 @@ SpaLevelPlan readSpaLevel(std::string_view xml, std::string_view locationId, std
     double waitInChair[3] = {0, 0, 0};
   };
   std::map<std::string, Archetype> archetypes;
-  int drinkBonus0 = 0;
   std::map<std::string, StationTune> timing;
   const auto readGlobals = [&](const pugi::xml_node& globals) {
     if (const pugi::xml_node platform = childNamed(globals, "platform")) {
@@ -342,8 +346,22 @@ SpaLevelPlan readSpaLevel(std::string_view xml, std::string_view locationId, std
     if (const pugi::xml_node gong = childNamed(globals, "remainder_gong")) {
       if (!gong.attribute("delay").empty()) out.gongDelay = gong.attribute("delay").as_double(out.gongDelay);
     }
-    const pugi::xml_node bonus = childNamed(globals, "drink_bonus");
-    if (bonus && !bonus.attribute("bonus0").empty()) drinkBonus0 = bonus.attribute("bonus0").as_int(drinkBonus0);
+    if (const pugi::xml_node bonus = childNamed(globals, "drink_bonus")) {
+      out.drinkBonus[0] = attrInt(bonus, "bonus0", out.drinkBonus[0]);
+      out.drinkBonus[1] = attrInt(bonus, "bonus1", out.drinkBonus[1]);
+      out.drinkBonus[2] = attrInt(bonus, "bonus2", out.drinkBonus[2]);
+    }
+    if (const pugi::xml_node drinks = childNamed(globals, "drinks")) {
+      if (const pugi::xml_node water = drinks.child("water")) out.drinkCost[0] = attrInt(water, "cost", out.drinkCost[0]);
+      if (const pugi::xml_node juice = drinks.child("juice")) out.drinkCost[1] = attrInt(juice, "cost", out.drinkCost[1]);
+      if (const pugi::xml_node tea = drinks.child("tea")) out.drinkCost[2] = attrInt(tea, "cost", out.drinkCost[2]);
+    }
+    if (const pugi::xml_node rachel = childNamed(globals, "rachel")) {
+      if (!rachel.attribute("time_when_help").empty())
+        out.timeWhenHelp = rachel.attribute("time_when_help").as_double(out.timeWhenHelp);
+      if (!rachel.attribute("time_when_trauma").empty())
+        out.timeWhenTrauma = rachel.attribute("time_when_trauma").as_double(out.timeWhenTrauma);
+    }
     if (const pugi::xml_node chair = childNamed(globals, "chair_bonus")) {
       out.chairBonus[0] = attrInt(chair, "bonus0", out.chairBonus[0]);
       out.chairBonus[1] = attrInt(chair, "bonus1", out.chairBonus[1]);
@@ -353,8 +371,11 @@ SpaLevelPlan readSpaLevel(std::string_view xml, std::string_view locationId, std
       if (kind.name()[0] == '\0') continue;
       Archetype a;
       a.drink1 = kind.attribute("drink1").as_double(0);
+      a.drink2 = kind.attribute("drink2").as_double(0);
+      a.drink3 = kind.attribute("drink3").as_double(0);
       a.waitTrauma = kind.attribute("wait_trauma").as_double(0);
       a.waitHardTrauma = kind.attribute("wait_hard_trauma").as_double(0);
+      a.waitFail = kind.attribute("wait_fail").as_double(0);
       a.startNirvana = attrInt(kind, "start_nirvana", a.startNirvana);
       a.waitNextWish1 = kind.attribute("wait_next_wish1").as_double(a.waitNextWish1);
       a.waitNextWish2 = kind.attribute("wait_next_wish2").as_double(a.waitNextWish2);
@@ -370,6 +391,8 @@ SpaLevelPlan readSpaLevel(std::string_view xml, std::string_view locationId, std
       a.bigTrauma = attrInt(neg, "big_trauma", 0);
       const pugi::xml_node pos = tips.child("positive");
       a.water = attrInt(pos, "water", 0);
+      a.juice = attrInt(pos, "juice", 0);
+      a.tea = attrInt(pos, "tea", 0);
       a.assist = attrInt(pos, "assist", 0);
       a.mentor = attrInt(pos, "mentoting", 0);
       a.effectNirvana = attrInt(pos, "effect_nirvana", 0);
@@ -488,7 +511,10 @@ SpaLevelPlan readSpaLevel(std::string_view xml, std::string_view locationId, std
         c.notType = client.child("not_type").attribute("value").as_double(0);
         readTrauma(client.child("easy_trauma"), c.easyTrauma);
         readTrauma(client.child("hard_trauma"), c.hardTrauma);
-        c.drinkBonusPct = drinkBonus0;
+        c.drinkBonusPct = out.drinkBonus[0];
+        c.drinkBonusPctJuice = out.drinkBonus[1];
+        c.drinkBonusPctTea = out.drinkBonus[2];
+        if (const pugi::xml_node what = client.child("what")) c.what = attrInt(what, "value", 0);
         readWishes(c, client.attribute("station").value(), client.attribute("type_queue").value());
         std::string kind = client.attribute("type").value();
         if (kind.empty()) kind = client.attribute("preferred").value();
@@ -501,8 +527,13 @@ SpaLevelPlan readSpaLevel(std::string_view xml, std::string_view locationId, std
           c.bigTraumaKarma = a.bigTrauma;
           c.waitTrauma = a.waitTrauma;
           c.waitHardTrauma = a.waitHardTrauma;
+          c.waitFail = a.waitFail;
           c.drinkTip = a.water;
+          c.drinkTipJuice = a.juice;
+          c.drinkTipTea = a.tea;
           c.drinkExtra = a.drink1;
+          c.drinkExtraJuice = a.drink2;
+          c.drinkExtraTea = a.drink3;
           c.assistKarma = a.assist;
           c.mentorKarma = a.mentor;
           c.effectNirvana = a.effectNirvana;
@@ -518,6 +549,10 @@ SpaLevelPlan readSpaLevel(std::string_view xml, std::string_view locationId, std
         }
         if (!client.attribute("start_nirvana").empty()) c.startNirvana = attrInt(client, "start_nirvana", c.startNirvana);
         out.clients.push_back(std::move(c));
+      }
+      if (const pugi::xml_node drinks = childNamed(level, "drinks")) {
+        out.drinkMaxSimultaneous = attrInt(drinks, "max_simultaneous", out.drinkMaxSimultaneous);
+        out.drinkMaxInLevel = attrInt(drinks, "max_in_level", out.drinkMaxInLevel);
       }
       // Level <stations><station id><life>> overrides globals when value > 0; 0 keeps the catalog life.
       if (const pugi::xml_node stations = childNamed(level, "stations")) {
@@ -1004,6 +1039,7 @@ const char* SpaSim::buildKindName(BuildJob::Kind kind) {
     case BuildJob::Kind::Chair: return "chair";
     case BuildJob::Kind::Table: return "table";
     case BuildJob::Kind::Soothers: return "soothers";
+    case BuildJob::Kind::Drink: return "drink";
   }
   return "station";
 }
@@ -1017,6 +1053,7 @@ bool SpaSim::parseBuildKind(std::string_view name, BuildJob::Kind& kind) {
   else if (name == "chair") kind = BuildJob::Kind::Chair;
   else if (name == "table") kind = BuildJob::Kind::Table;
   else if (name == "soothers") kind = BuildJob::Kind::Soothers;
+  else if (name == "drink") kind = BuildJob::Kind::Drink;
   else return false;
   return true;
 }
@@ -1066,6 +1103,16 @@ void SpaSim::tickBuilds(double dt) {
         note("[rachel] build complete station " + s.type + " cell=" + std::to_string(s.cell) + " OnStationCompleted");
         if (onStationReady_) onStationReady_(s);
         break;
+      }
+      continue;
+    }
+    if (job.kind == BuildJob::Kind::Drink) {
+      const int di = job.drinkKind;
+      if (di >= 0 && di < 3) {
+        drinkReady_[di] = 1;
+        drinkCups_[di] = di == 0 ? 1 : 0;  // water is ready to serve; juice/tea need prep
+        note(std::string("[rachel] build complete drink ") + drinkName(static_cast<DrinkKind>(di)) +
+             " OnTaskComplited task_build_drink");
       }
       continue;
     }
@@ -1262,6 +1309,15 @@ void SpaSim::start() {
                   plan_.platformBuildTime, plan_.platformBuildBudget, plan_.autoPlaceStations ? 1 : 0, purse_);
     note(buf);
   }
+  {
+    char buf[240];
+    std::snprintf(buf, sizeof buf,
+                  "[rachel] drinks water=%d juice=%d tea=%d bonus=%d/%d/%d max_simultaneous=%d max_in_level=%d "
+                  "time_when_trauma=%.0f",
+                  plan_.drinkCost[0], plan_.drinkCost[1], plan_.drinkCost[2], plan_.drinkBonus[0], plan_.drinkBonus[1],
+                  plan_.drinkBonus[2], plan_.drinkMaxSimultaneous, plan_.drinkMaxInLevel, plan_.timeWhenTrauma);
+    note(buf);
+  }
   for (const SpaStation& s : plan_.stations) {
     if (!s.placed) continue;
     char buf[80];
@@ -1297,6 +1353,14 @@ void SpaSim::retry() {
   assistants_ = 0;
   workerEpoch_ = 0;
   assistantEpoch_ = 0;
+  for (int i = 0; i < 3; ++i) {
+    drinkOwned_[i] = 0;
+    drinkReady_[i] = 0;
+    drinkCups_[i] = 0;
+  }
+  drinksServed_ = 0;
+  drinkPrep_ = -1;
+  drinkPrepLeft_ = 0;
   if (hasDayStart_) {
     applyRetreatState(dayStart_);
     note("[rachel] day-start restore purse=" + std::to_string(purse_) + " stations=" +
@@ -1605,6 +1669,8 @@ void SpaSim::tick(double dtSeconds) {
   if (dtSeconds < 0) dtSeconds = 0;
   time_ += dtSeconds;
   tickBuilds(dtSeconds);
+  tickDrinkPrep(dtSeconds);
+  tickIncidents(dtSeconds);
   paySalaries();
   arriveAndWait();
   if (!playing_) return;
@@ -1719,11 +1785,7 @@ void SpaSim::tryAssign(int client, int station) {
   const int base = s.intakeManna * s.clientTime;
   int extra = 0;
   double extraTime = 0;
-  if (c.wantsDrink) {
-    extra = c.drinkTip;
-    if (c.drinkBonusPct != 0) extra += base * c.drinkBonusPct / 100;
-    extraTime = c.drinkExtra;
-  }
+  applyDrinkBonuses(static_cast<std::size_t>(client), station, extra, extraTime);
   r.serveLeft = s.clientTime + extraTime;
   r.award += base + extra;
   seats_[static_cast<std::size_t>(station)][static_cast<std::size_t>(seat)] = client;
@@ -1731,10 +1793,6 @@ void SpaSim::tryAssign(int client, int station) {
   applyFurnitureBonuses(static_cast<std::size_t>(client), station);
   applyStaffBonuses(static_cast<std::size_t>(client), station);
   if (s.placed) beginWalk(static_cast<std::size_t>(client), {s.x, s.y});
-  if (c.wantsDrink && (extra != 0 || extraTime > 0)) {
-    note("[rachel] drinks client " + std::to_string(client) + " water +" + std::to_string(c.drinkTip) + " bonus" +
-         std::to_string(c.drinkBonusPct) + " service +" + secs(extraTime) + "s karma +" + std::to_string(extra));
-  }
   char buf[128];
   std::snprintf(buf, sizeof buf, "[rachel] assign client %d -> %s service=%ds seats=%d/%d", client, s.type.c_str(),
                 static_cast<int>(std::lround(r.serveLeft)), seat + 1, s.seats);
@@ -1762,7 +1820,307 @@ void SpaSim::applyTrauma(std::size_t client) {
   karma_ += delta;
   note("[rachel] trauma client " + std::to_string(client) + " easy=" + std::to_string(easy) + " hard=" + std::to_string(hard) +
        " patience " + secs(before) + " -> " + secs(r.patience) + " karma " + std::to_string(delta));
+  r.traumaHelp = TraumaHelp::Needs;
+  r.helpLeft = 0;
+  double window = c.waitFail;
+  if (window <= 0) window = hard > 0 ? c.waitHardTrauma : c.waitTrauma;
+  if (window <= 0) window = 20;
+  r.incidentLeft = window;
+  const char* sprite = hard > 0 ? "trauma_hard" : "trauma_easy";
+  note(std::string("[rachel] sprite client ") + std::to_string(client) + " " + sprite);
+  note("[rachel] trauma needs_help client " + std::to_string(client) + " window=" + secs(window) + "s");
   hud();
+}
+
+int SpaSim::drinkIndex(DrinkKind kind) { return static_cast<int>(kind); }
+
+const char* SpaSim::drinkName(DrinkKind kind) {
+  switch (kind) {
+    case DrinkKind::Water: return "water";
+    case DrinkKind::Juice: return "juice";
+    case DrinkKind::Tea: return "tea";
+  }
+  return "water";
+}
+
+const char* SpaSim::traumaHelpName(TraumaHelp help) {
+  switch (help) {
+    case TraumaHelp::None: return "none";
+    case TraumaHelp::Needs: return "needs";
+    case TraumaHelp::Helping: return "helping";
+    case TraumaHelp::Resolved: return "resolved";
+    case TraumaHelp::Timeout: return "timeout";
+  }
+  return "none";
+}
+
+std::optional<DrinkKind> SpaSim::parseDrinkDevice(std::string_view id) {
+  if (id == "water_device" || id == "water") return DrinkKind::Water;
+  if (id == "juice_device" || id == "juice") return DrinkKind::Juice;
+  if (id == "tea_device" || id == "tea") return DrinkKind::Tea;
+  return std::nullopt;
+}
+
+bool SpaSim::drinkOwned(DrinkKind kind) const {
+  const int i = drinkIndex(kind);
+  return i >= 0 && i < 3 && drinkOwned_[i] != 0;
+}
+
+bool SpaSim::drinkReady(DrinkKind kind) const {
+  const int i = drinkIndex(kind);
+  return i >= 0 && i < 3 && drinkReady_[i] != 0;
+}
+
+void SpaSim::applyDrinkBonuses(std::size_t client, int station, int& extra, double& extraTime) {
+  extra = 0;
+  extraTime = 0;
+  if (client >= runs_.size() || station < 0 || static_cast<std::size_t>(station) >= plan_.stations.size()) return;
+  ClientRun& r = runs_[client];
+  const SpaClient& c = plan_.clients[client];
+  if (r.drinkKind < 0) return;
+  const SpaStation& s = plan_.stations[static_cast<std::size_t>(station)];
+  const int base = s.intakeManna * s.clientTime;
+  const DrinkKind kind = static_cast<DrinkKind>(r.drinkKind);
+  int tip = c.drinkTip;
+  int bonusPct = c.drinkBonusPct;
+  double service = c.drinkExtra;
+  if (kind == DrinkKind::Juice) {
+    tip = c.drinkTipJuice;
+    bonusPct = c.drinkBonusPctJuice;
+    service = c.drinkExtraJuice;
+  } else if (kind == DrinkKind::Tea) {
+    tip = c.drinkTipTea;
+    bonusPct = c.drinkBonusPctTea;
+    service = c.drinkExtraTea;
+  }
+  extra = tip;
+  if (bonusPct != 0) extra += base * bonusPct / 100;
+  extraTime = service;
+  note(std::string("[rachel] drinks client ") + std::to_string(client) + " " + drinkName(kind) + " +" +
+       std::to_string(tip) + " bonus" + std::to_string(bonusPct) + " service +" + secs(extraTime) + "s karma +" +
+       std::to_string(extra));
+  r.drinkKind = -1;  // applied once at seat; Continue must not re-apply
+}
+
+void SpaSim::onDrinkDown(const std::string& deviceId) {
+  note("[rachel] OnDrinkDown " + deviceId);
+  if (!playing_) {
+    note("[rachel] drink refused not playing");
+    return;
+  }
+  const auto kind = parseDrinkDevice(deviceId);
+  if (!kind) {
+    note("[rachel] drink refused unknown " + deviceId);
+    return;
+  }
+  const int di = drinkIndex(*kind);
+  if (drinkOwned_[di]) {
+    note(std::string("[rachel] drink refused owned ") + drinkName(*kind));
+    return;
+  }
+  const int cost = plan_.drinkCost[di];
+  if (purse_ < cost) {
+    note("[rachel] drink refused funds cost=" + std::to_string(cost) + " purse=" + std::to_string(purse_));
+    return;
+  }
+  purse_ -= cost;
+  drinkOwned_[di] = 1;
+  BuildJob job;
+  job.kind = BuildJob::Kind::Drink;
+  job.type = drinkName(*kind);
+  job.drinkKind = di;
+  job.left = 2.0;
+  job.x = drinkX_[di];
+  job.y = drinkY_[di];
+  job.cost = cost;
+  builds_.push_back(job);
+  char buf[160];
+  std::snprintf(buf, sizeof buf,
+                "[rachel] drink buy %s cost=%d purse=%d building=task_build_drink max_simultaneous=%d max_in_level=%d",
+                drinkName(*kind), cost, purse_, plan_.drinkMaxSimultaneous, plan_.drinkMaxInLevel);
+  note(buf);
+}
+
+void SpaSim::onEndWorkDrink(DrinkKind kind) {
+  const int di = drinkIndex(kind);
+  if (di < 0 || di >= 3) return;
+  if (drinkPrep_ == di) {
+    drinkPrep_ = -1;
+    drinkPrepLeft_ = 0;
+  }
+  if (!drinkReady_[di]) {
+    note(std::string("[rachel] drink prep refused not ready ") + drinkName(kind));
+    return;
+  }
+  drinkCups_[di] = 1;
+  note(std::string("[rachel] drink prep complete ") + drinkName(kind) +
+       (kind == DrinkKind::Juice ? " OnEndWorkJuice" : kind == DrinkKind::Tea ? " OnEndWorkTea" : ""));
+}
+
+void SpaSim::tickDrinkPrep(double dt) {
+  if (drinkPrep_ < 0) return;
+  drinkPrepLeft_ -= dt;
+  if (drinkPrepLeft_ > 0.001) return;
+  onEndWorkDrink(static_cast<DrinkKind>(drinkPrep_));
+}
+
+void SpaSim::serveDrinkToSelected(DrinkKind kind) {
+  const int di = drinkIndex(kind);
+  if (selected_ < 0 || static_cast<std::size_t>(selected_) >= runs_.size()) {
+    note(std::string("[rachel] drink serve refused no client ") + drinkName(kind));
+    return;
+  }
+  ClientRun& r = runs_[static_cast<std::size_t>(selected_)];
+  const SpaClient& c = plan_.clients[static_cast<std::size_t>(selected_)];
+  if (r.phase != Phase::Waiting) {
+    note("[rachel] drink serve refused not waiting client " + std::to_string(selected_));
+    return;
+  }
+  if (!c.wantsDrink) {
+    note("[rachel] drink serve refused no Drink wish client " + std::to_string(selected_));
+    return;
+  }
+  if (r.drinkKind >= 0) {
+    note("[rachel] drink serve refused already ordered client " + std::to_string(selected_));
+    return;
+  }
+  if (!drinkOwned_[di] || !drinkReady_[di]) {
+    note(std::string("[rachel] drink serve refused device ") + drinkName(kind));
+    return;
+  }
+  if (drinkCups_[di] <= 0) {
+    note(std::string("[rachel] drink serve refused empty cup ") + drinkName(kind));
+    return;
+  }
+  if (drinksServed_ >= plan_.drinkMaxInLevel) {
+    note("[rachel] drink serve refused max_in_level=" + std::to_string(plan_.drinkMaxInLevel));
+    return;
+  }
+  int inFlight = 0;
+  for (const ClientRun& o : runs_)
+    if (o.drinkKind >= 0 && o.phase == Phase::Waiting) ++inFlight;
+  if (drinkPrep_ >= 0) ++inFlight;
+  if (inFlight >= plan_.drinkMaxSimultaneous) {
+    note("[rachel] drink serve refused max_simultaneous=" + std::to_string(plan_.drinkMaxSimultaneous));
+    return;
+  }
+  drinkCups_[di] = 0;
+  ++drinksServed_;
+  r.drinkKind = di;
+  beginWalk(static_cast<std::size_t>(selected_), {drinkX_[di], drinkY_[di]});
+  note(std::string("[rachel] drink order client ") + std::to_string(selected_) + " " + drinkName(kind) + " served=" +
+       std::to_string(drinksServed_) + "/" + std::to_string(plan_.drinkMaxInLevel));
+  note(std::string("[rachel] sprite client ") + std::to_string(selected_) + " wish");
+  // Water auto-preps the next cup; juice/tea need another prep click.
+  if (kind == DrinkKind::Water) drinkCups_[di] = 1;
+}
+
+void SpaSim::onClickDrinkDevice(DrinkKind kind) {
+  note(std::string("[rachel] OnClick") + (kind == DrinkKind::Water ? "Water" : kind == DrinkKind::Juice ? "Juice" : "Tea") +
+       "Device");
+  if (!playing_) return;
+  const int di = drinkIndex(kind);
+  if (!drinkOwned_[di] || !drinkReady_[di]) {
+    note(std::string("[rachel] drink click refused not built ") + drinkName(kind));
+    return;
+  }
+  if (selected_ >= 0 && static_cast<std::size_t>(selected_) < runs_.size() &&
+      plan_.clients[static_cast<std::size_t>(selected_)].wantsDrink &&
+      runs_[static_cast<std::size_t>(selected_)].drinkKind < 0 && drinkCups_[di] > 0) {
+    serveDrinkToSelected(kind);
+    return;
+  }
+  if (kind == DrinkKind::Water) {
+    drinkCups_[di] = 1;
+    note("[rachel] drink water ready");
+    return;
+  }
+  if (drinkCups_[di] > 0) {
+    note(std::string("[rachel] drink cup already ready ") + drinkName(kind));
+    return;
+  }
+  if (drinkPrep_ >= 0) {
+    note("[rachel] drink prep busy");
+    return;
+  }
+  drinkPrep_ = di;
+  drinkPrepLeft_ = kind == DrinkKind::Juice ? 2.0 : 3.0;
+  note(std::string("[rachel] drink prep start ") + drinkName(kind) + " time=" + secs(drinkPrepLeft_));
+}
+
+void SpaSim::callTraumaHelp(std::size_t client) {
+  if (client >= runs_.size()) return;
+  ClientRun& r = runs_[client];
+  if (r.traumaHelp != TraumaHelp::Needs) {
+    note("[rachel] trauma call refused state=" + std::string(traumaHelpName(r.traumaHelp)) + " client " +
+         std::to_string(client));
+    return;
+  }
+  const bool assisted = assistants_ > 0;
+  r.traumaHelp = TraumaHelp::Helping;
+  r.helpLeft = plan_.timeWhenTrauma > 0 ? plan_.timeWhenTrauma : plan_.timeWhenHelp;
+  if (r.helpLeft <= 0) r.helpLeft = 5;
+  note(std::string("[rachel] trauma call client ") + std::to_string(client) + (assisted ? " assistant" : " rachel") +
+       " eta=" + secs(r.helpLeft) + "s");
+  if (assisted) note("[rachel] trauma assisted client " + std::to_string(client));
+}
+
+void SpaSim::tickIncidents(double dt) {
+  for (std::size_t i = 0; i < runs_.size(); ++i) {
+    ClientRun& r = runs_[i];
+    if (r.traumaHelp == TraumaHelp::Helping) {
+      r.helpLeft -= dt;
+      if (r.helpLeft > 0.001) continue;
+      r.traumaHelp = TraumaHelp::Resolved;
+      r.helpLeft = 0;
+      r.incidentLeft = 0;
+      note("[rachel] trauma resolved client " + std::to_string(i));
+      continue;
+    }
+    if (r.traumaHelp != TraumaHelp::Needs) continue;
+    r.incidentLeft -= dt;
+    if (r.incidentLeft > 0.001) continue;
+    r.traumaHelp = TraumaHelp::Timeout;
+    r.incidentLeft = 0;
+    // Failed service: return to waiting (already waiting) and clear selection.
+    if (r.phase == Phase::Serving) {
+      freeClientSeat(i);
+      r.phase = Phase::Waiting;
+      r.station = -1;
+      r.serveLeft = 0;
+      beginWalk(i, waitPoint(i));
+    }
+    if (selected_ == static_cast<int>(i)) selected_ = -1;
+    note("[rachel] trauma timeout client " + std::to_string(i) + " return waiting");
+  }
+}
+
+std::vector<SpaSim::ClientSprite> SpaSim::sprites() const {
+  std::vector<ClientSprite> out;
+  for (std::size_t i = 0; i < runs_.size() && i < plan_.clients.size(); ++i) {
+    const ClientRun& r = runs_[i];
+    if (!r.shown) continue;
+    const SpaClient& c = plan_.clients[i];
+    ClientSprite s;
+    s.index = static_cast<int>(i);
+    s.x = r.pos.x;
+    s.y = r.pos.y - 40.f;
+    if (r.traumaHelp == TraumaHelp::Needs || r.traumaHelp == TraumaHelp::Helping) {
+      s.kind = traumaPeak(c.hardTrauma) > 0 ? "trauma_hard" : "trauma_easy";
+    } else if (r.sleep) {
+      s.kind = "sleep";
+    } else if (c.what != 0) {
+      s.kind = "question";
+    } else if (c.wantsDrink && r.drinkKind < 0 && r.phase == Phase::Waiting) {
+      s.kind = "wish";
+    } else if (r.meter > 0 && r.meter < plan_.meterFull && r.phase == Phase::Waiting) {
+      s.kind = "personal_nirvana";
+    } else {
+      continue;
+    }
+    out.push_back(std::move(s));
+  }
+  return out;
 }
 
 std::vector<SpaSim::SpaWalker> SpaSim::walkers() const {
@@ -1784,7 +2142,7 @@ std::string spaSnapshotRel(std::string_view folder) {
 
 std::string writeSpaSnapshot(const SpaSnapshot& snap) {
   char buf[720];
-  const int ver = snap.version >= 2 ? 2 : 1;
+  const int ver = snap.version >= 3 ? 3 : (snap.version >= 2 ? 2 : 1);
   std::snprintf(buf, sizeof buf, "rachel-spa %d\nlocation %s\nlevel %s\ntime %.3f\nkarma %d\nnirvana %d\nselected %d\n",
                 ver, snap.location.c_str(), snap.level.c_str(), snap.time, snap.karma, snap.nirvana, snap.selected);
   std::string out = buf;
@@ -1816,6 +2174,14 @@ std::string writeSpaSnapshot(const SpaSnapshot& snap) {
       out += buf;
     }
   }
+  if (ver >= 3) {
+    std::snprintf(buf, sizeof buf,
+                  "drinks owned=%d,%d,%d ready=%d,%d,%d cups=%d,%d,%d served=%d prep=%d prep_left=%.3f\n",
+                  snap.drinkOwned[0], snap.drinkOwned[1], snap.drinkOwned[2], snap.drinkReady[0], snap.drinkReady[1],
+                  snap.drinkReady[2], snap.drinkCups[0], snap.drinkCups[1], snap.drinkCups[2], snap.drinksServed,
+                  snap.drinkPrep, snap.drinkPrepLeft);
+    out += buf;
+  }
   for (std::size_t i = 0; i < snap.clients.size(); ++i) {
     const SpaSnapshot::Client& c = snap.clients[i];
     std::snprintf(buf, sizeof buf,
@@ -1827,6 +2193,11 @@ std::string writeSpaSnapshot(const SpaSnapshot& snap) {
     if (ver >= 2) {
       std::snprintf(buf, sizeof buf, " patience %.3f wish %.3f soothed %d trauma %d ready_at %.3f", c.patience, c.wishGate,
                     c.soothed ? 1 : 0, c.traumaApplied ? 1 : 0, c.readyAt);
+      out += buf;
+    }
+    if (ver >= 3) {
+      std::snprintf(buf, sizeof buf, " drink_kind %d trauma_help %d help_left %.3f incident_left %.3f", c.drinkKind,
+                    c.traumaHelp, c.helpLeft, c.incidentLeft);
       out += buf;
     }
     out += '\n';
@@ -1864,7 +2235,8 @@ std::optional<SpaSnapshot> readSpaSnapshot(std::string_view text) {
   {
     std::istringstream head(lines[0]);
     std::string tag;
-    if (!(head >> tag >> version) || tag != "rachel-spa" || (version != 1 && version != 2)) return std::nullopt;
+    if (!(head >> tag >> version) || tag != "rachel-spa" || (version != 1 && version != 2 && version != 3))
+      return std::nullopt;
   }
   SpaSnapshot snap;
   snap.version = version;
@@ -1974,6 +2346,23 @@ std::optional<SpaSnapshot> readSpaSnapshot(std::string_view text) {
       if (b.kind.empty()) return std::nullopt;
       snap.builds.push_back(std::move(b));
       snap.hasEquipment = true;
+    } else if (key == "drinks") {
+      auto after = [](const std::string& tok, const char* prefix) -> std::string {
+        const std::size_t n = std::strlen(prefix);
+        return tok.size() > n && tok.compare(0, n, prefix) == 0 ? tok.substr(n) : std::string();
+      };
+      std::string ownedTok, readyTok, cupsTok, servedTok, prepTok, leftTok;
+      if (!(in >> ownedTok >> readyTok >> cupsTok >> servedTok >> prepTok >> leftTok)) return std::nullopt;
+      auto parse3 = [](const std::string& body, int into[3]) {
+        return std::sscanf(body.c_str(), "%d,%d,%d", &into[0], &into[1], &into[2]) == 3;
+      };
+      if (!parse3(after(ownedTok, "owned="), snap.drinkOwned)) return std::nullopt;
+      if (!parse3(after(readyTok, "ready="), snap.drinkReady)) return std::nullopt;
+      if (!parse3(after(cupsTok, "cups="), snap.drinkCups)) return std::nullopt;
+      snap.drinksServed = std::atoi(after(servedTok, "served=").c_str());
+      snap.drinkPrep = std::atoi(after(prepTok, "prep=").c_str());
+      snap.drinkPrepLeft = std::atof(after(leftTok, "prep_left=").c_str());
+      snap.hasDrinks = true;
     } else if (key == "client") {
       SpaSnapshot::Client c;
       int index = -1, shown = 0, walking = 0;
@@ -1999,6 +2388,12 @@ std::optional<SpaSnapshot> readSpaSnapshot(std::string_view text) {
         c.soothed = soothed != 0;
         c.traumaApplied = trauma != 0;
         c.hasWish = true;
+      }
+      if (word(in, "drink_kind")) {
+        if (!(in >> c.drinkKind) || !word(in, "trauma_help") || !(in >> c.traumaHelp) || !word(in, "help_left") ||
+            !(in >> c.helpLeft) || !word(in, "incident_left") || !(in >> c.incidentLeft))
+          return std::nullopt;
+        c.hasIncidents = true;
       }
       if (index != expect) return std::nullopt;
       if (c.phase != "scheduled" && c.phase != "waiting" && c.phase != "serving" && c.phase != "ready" &&
@@ -2058,7 +2453,7 @@ std::string SpaSim::resumeKey() const {
 
 SpaSnapshot SpaSim::capture(const std::string& location, const std::string& level) const {
   SpaSnapshot snap;
-  snap.version = 2;
+  snap.version = 3;
   snap.location = location;
   snap.level = level;
   snap.time = time_;
@@ -2078,6 +2473,15 @@ SpaSnapshot SpaSim::capture(const std::string& location, const std::string& leve
   snap.pendingStation = pendingStation_;
   snap.hasStaff = true;
   snap.hasEquipment = true;
+  snap.hasDrinks = true;
+  for (int i = 0; i < 3; ++i) {
+    snap.drinkOwned[i] = drinkOwned_[i];
+    snap.drinkReady[i] = drinkReady_[i];
+    snap.drinkCups[i] = drinkCups_[i];
+  }
+  snap.drinksServed = drinksServed_;
+  snap.drinkPrep = drinkPrep_;
+  snap.drinkPrepLeft = drinkPrepLeft_;
   for (std::size_t cell = 0; cell < platformReady_.size(); ++cell) {
     if (platformReady_[cell]) snap.readyPlatforms.push_back(static_cast<int>(cell));
   }
@@ -2138,6 +2542,11 @@ SpaSnapshot SpaSim::capture(const std::string& location, const std::string& leve
     c.traumaApplied = r.traumaApplied;
     c.readyAt = r.readyAt;
     c.hasWish = true;
+    c.drinkKind = r.drinkKind;
+    c.traumaHelp = static_cast<int>(r.traumaHelp);
+    c.helpLeft = r.helpLeft;
+    c.incidentLeft = r.incidentLeft;
+    c.hasIncidents = true;
     snap.clients.push_back(std::move(c));
   }
   return snap;
@@ -2186,8 +2595,23 @@ bool SpaSim::restore(const SpaSnapshot& snap) {
       job.y = b.y;
       job.cost = b.cost;
       job.seatsAfter = b.seatsAfter;
+      if (job.kind == BuildJob::Kind::Drink) {
+        if (b.type == "juice") job.drinkKind = 1;
+        else if (b.type == "tea") job.drinkKind = 2;
+        else job.drinkKind = 0;
+      }
       builds_.push_back(std::move(job));
     }
+  }
+  if (snap.hasDrinks) {
+    for (int i = 0; i < 3; ++i) {
+      drinkOwned_[i] = snap.drinkOwned[i];
+      drinkReady_[i] = snap.drinkReady[i];
+      drinkCups_[i] = snap.drinkCups[i];
+    }
+    drinksServed_ = snap.drinksServed;
+    drinkPrep_ = snap.drinkPrep;
+    drinkPrepLeft_ = snap.drinkPrepLeft;
   }
 
   std::vector<ClientRun> next(runs_.size());
@@ -2242,6 +2666,15 @@ bool SpaSim::restore(const SpaSnapshot& snap) {
         r.patience = patienceAfterTrauma(plan_.clients[i]);
         r.traumaApplied = true;
       }
+    }
+    if (c.hasIncidents) {
+      r.drinkKind = c.drinkKind;
+      r.traumaHelp = static_cast<TraumaHelp>(c.traumaHelp);
+      r.helpLeft = c.helpLeft;
+      r.incidentLeft = c.incidentLeft;
+    } else if (r.traumaApplied && r.phase == Phase::Waiting) {
+      // v2 snapshot: trauma numbers already in karma/patience; do not re-open a help window.
+      r.traumaHelp = TraumaHelp::Resolved;
     }
     if (r.phase == Phase::Ready) {
       if (r.readyLeft <= 0) r.readyLeft = plan_.gongDelay;
@@ -2494,6 +2927,11 @@ bool SpaSim::press(float x, float y) {
     return true;
   }
   if (onClient) {
+    if (runs_[static_cast<std::size_t>(client)].traumaHelp == TraumaHelp::Needs) {
+      selected_ = client;
+      callTraumaHelp(static_cast<std::size_t>(client));
+      return true;
+    }
     selected_ = client;
     note("[rachel] select client " + std::to_string(client));
     return true;

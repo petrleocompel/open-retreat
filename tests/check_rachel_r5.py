@@ -182,7 +182,8 @@ require("build complete platform" not in build_text_a.split("[rachel] level snap
 snap = build_user / "profiles" / "Avery" / "spa_level.txt"
 require(snap.is_file(), "spa_level.txt missing after mid-build quit", build_log)
 saved = snap.read_text(encoding="utf-8")
-require(saved.startswith("rachel-spa 2\n"), "snapshot is not v2", build_log)
+require(saved.startswith("rachel-spa 2\n") or saved.startswith("rachel-spa 3\n"),
+        "snapshot is not v2/v3", build_log)
 require("build kind=platform" in saved, "snapshot missing build queue", build_log)
 require("purse " in saved and "workers " in saved, "snapshot missing staff/purse", build_log)
 shutil.copy(snap, out / "resume-build-snapshot.txt")

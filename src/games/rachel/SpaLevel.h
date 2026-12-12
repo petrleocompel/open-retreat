@@ -1,6 +1,6 @@
 #pragma once
 
-// Bamboo Island's playable loop (port/ROADMAP-M3-M7.md M4, port/ROADMAP-1TO1.md R2–R5). The numbers come from
+// Bamboo Island's playable loop (port/ROADMAP-M3-M7.md M4, port/ROADMAP-1TO1.md R2–R6). The numbers come from
 // configs/config.xml and the door, waiting spots and exit from the location's zone file. A matching station builds
 // intake_manna * client_time into a pending award and adds nirvana_points.good to the client's personal meter
 // (start_nirvana from the client XML, else the archetype). Meter 10 is purple / Ready: the client waits for the gong
@@ -9,13 +9,15 @@
 // day — Finish / DownClosedTimer or the day clock does, so SILVER/GOLD stay reachable. correct_station is the wait
 // before an unseated client leaves; a station refuses when every purchased seat is full. A wrong station spends patience
 // and karma (incorrect_station / not_type and the archetype tips). Energy / Relax / Beauty match a family. Trauma and
-// Drink wishes keep the D1 rules. Start stations are always placed. Locations with build_station_quote all zero
-// (Bamboo) still auto-place asked-for stations for campaign breadth; Tokyo and later retreats require BUILD-tab
-// construction from the location purse. R4 adds multiseat (max_seats / seat_cost), wear/repair/clean, IMPROVEMENTS
-// furniture, and RetreatState persistence across days. R5 hires via the HIRE tab (and the zone spot), runs staff as
-// tasks (idle workers seat; busy workers finish builds first), pays salary on time_salary, and mid-day Continue
-// restores staff/purse/builds/payday clocks/client patience. The drink bar, trauma sprites and most CPP_* scene
-// verbs are not simulated.
+// Drink wishes keep the D1 numbers; R6 makes the drink bar and trauma help interactive. Start stations are always
+// placed. Locations with build_station_quote all zero (Bamboo) still auto-place asked-for stations for campaign
+// breadth; Tokyo and later retreats require BUILD-tab construction from the location purse. R4 adds multiseat
+// (max_seats / seat_cost), wear/repair/clean, IMPROVEMENTS furniture, and RetreatState persistence across days. R5
+// hires via the HIRE tab (and the zone spot), runs staff as tasks (idle workers seat; busy workers finish builds
+// first), pays salary on time_salary, and mid-day Continue restores staff/purse/builds/payday clocks/client patience.
+// R6 buys water/juice/tea devices (OnDrinkDown), preps and serves them (OnClick*Device), and resolves trauma by
+// calling Rachel or an assistant (timeout returns the client to waiting). spa_level v3 carries in-progress drinks
+// and trauma so Continue does not double-count. Most other CPP_* scene verbs stay stubs.
 
 #include <functional>
 #include <optional>
@@ -101,9 +103,15 @@ struct SpaClient {
   double waitTrauma = 0;      // archetype wait_trauma, a cap on the easy-trauma wait
   double waitHardTrauma = 0;  // wait_hard_trauma
   bool wantsDrink = false;    // station list contains Drink
-  int drinkTip = 0;           // archetype positive water tip
-  int drinkBonusPct = 0;      // globals drink_bonus bonus0, percent of the station award
-  double drinkExtra = 0;      // archetype drink1, extra service seconds
+  int drinkTip = 0;           // archetype positive water tip (legacy D1 / water device)
+  int drinkTipJuice = 0;      // positive juice
+  int drinkTipTea = 0;        // positive tea
+  int drinkBonusPct = 0;      // globals drink_bonus bonus0 (water), percent of the station award
+  int drinkBonusPctJuice = 0; // drink_bonus bonus1
+  int drinkBonusPctTea = 0;   // drink_bonus bonus2
+  double drinkExtra = 0;      // archetype drink1, extra service seconds (water)
+  double drinkExtraJuice = 0; // drink2
+  double drinkExtraTea = 0;   // drink3
   int assistKarma = 0;        // positive assist, added when a hired worker helps
   int mentorKarma = 0;        // positive mentoting (the config spells it that way)
   int effectNirvana = 0;      // positive effect_nirvana, added when soothers land on this client
@@ -111,10 +119,18 @@ struct SpaClient {
   int startNirvana = 4;       // personal meter at arrival (client attr, else archetype)
   double waitNextWish1 = 2;   // delay before the next seat after the first incomplete service
   double waitNextWish2 = 4;   // delay after later incomplete services
+  double waitFail = 0;        // wait_fail: trauma help window before timeout
+  int what = 0;               // <what value>: question sprite when non-zero
   int chairTip[3] = {0, 0, 0};  // positive chair0/1/2 karma
   int tableTip[3] = {0, 0, 0};  // positive table0/1/2 karma
   double waitInChair[3] = {0, 0, 0};  // wait_in_chair1/2/3 patience extras (index 0 = chair1)
 };
+
+// Water / juice / tea device row (globals <drinks> costs + level max_*).
+enum class DrinkKind { Water = 0, Juice = 1, Tea = 2 };
+
+// Trauma help FSM after D1 numbers land on arrive.
+enum class TraumaHelp { None, Needs, Helping, Resolved, Timeout };
 
 // One cushion in the nirvana room. `neighbors` are indexes into the same list.
 struct NirvanaSeat {
@@ -185,6 +201,15 @@ struct SpaLevelPlan {
   bool assistantAllow = false;
   // globals <effect_nirvana_bonus bonus>. Parsed for the staff log; apply rule is not RE'd yet (R5 residual).
   int effectNirvanaBonus = 0;
+  // globals <drinks><water/juice/tea cost>. IMPROVEMENTS OnDrinkDown buys these once per day.
+  int drinkCost[3] = {250, 450, 780};
+  // globals drink_bonus bonus0/1/2 — also copied onto SpaClient for the serve path.
+  int drinkBonus[3] = {30, 50, 75};
+  int drinkMaxSimultaneous = 100;  // level <drinks max_simultaneous>
+  int drinkMaxInLevel = 100;       // level <drinks max_in_level>
+  // globals <rachel time_when_help time_when_trauma>. Help arrival delay after a trauma call.
+  double timeWhenHelp = 5;
+  double timeWhenTrauma = 5;
   // Zone <workman pos="x,y, ...">. A click here hires. Empty means the hire path is off.
   std::vector<gfx::PointF> workmen;
   // <remainder_gong delay>, <nirvana_points>, <nirvana_for_pairs>, <time_bonus> from globals.
@@ -230,11 +255,12 @@ std::vector<gfx::PointF> readWaitingPoints(std::string_view zoneXml);
 
 enum class SpaEnd { None, Win, FailClients, FailKarma };
 
-// One mid-day spa, written under the current user's profile as profiles/<folder>/spa_level.txt (rachel-spa 2).
+// One mid-day spa, written under the current user's profile as profiles/<folder>/spa_level.txt (rachel-spa 3).
 // Continue reads it back (OnBeginLevelFromFile / OnBeginLevelFromPrefs). A resolved day deletes the file.
-// Version 1 files still restore clients/score/clock; v2 adds staff, purse, builds, payday epochs and patience.
+// Version 1 files still restore clients/score/clock; v2 adds staff, purse, builds, payday epochs and patience;
+// v3 adds drink devices and trauma-help state so Continue does not re-award drinks or trauma.
 struct SpaSnapshot {
-  int version = 2;
+  int version = 3;
   std::string location;
   std::string level;
   double time = 0;
@@ -254,6 +280,13 @@ struct SpaSnapshot {
   std::string pendingStation;
   bool hasStaff = false;  // true when v2 staff/purse lines were present
   bool hasEquipment = false;
+  bool hasDrinks = false;  // true when v3 drink lines were present
+  int drinkOwned[3] = {0, 0, 0};
+  int drinkReady[3] = {0, 0, 0};
+  int drinkCups[3] = {0, 0, 0};
+  int drinksServed = 0;
+  int drinkPrep = -1;  // DrinkKind index while prepping, or -1
+  double drinkPrepLeft = 0;
   struct Client {
     std::string phase;  // scheduled, waiting, serving, ready, departed, left
     int station = -1;
@@ -274,6 +307,11 @@ struct SpaSnapshot {
     bool traumaApplied = false;
     double readyAt = 0;
     bool hasWish = false;  // v2 patience / wish fields present
+    int drinkKind = -1;    // served drink pending station apply, or -1
+    int traumaHelp = 0;    // TraumaHelp as int
+    double helpLeft = 0;
+    double incidentLeft = 0;
+    bool hasIncidents = false;  // v3 drink/trauma fields present
   };
   struct Build {
     std::string kind;  // station, platform, seat, fix, clean, chair, table, soothers
@@ -341,6 +379,11 @@ class SpaSim {
   void onClickHireTab();
   void onHireWorkmanDown();
   void onHireAssistantDown();
+  // IMPROVEMENTS drink devices: OnDrinkDown('water_device'|'juice_device'|'tea_device').
+  void onDrinkDown(const std::string& deviceId);
+  // Scene TDrink clicks: prep (juice/tea) or serve the selected thirsty client.
+  void onClickDrinkDevice(DrinkKind kind);
+  void onEndWorkDrink(DrinkKind kind);
   void buySeat(const std::string& placeId);
   void fixFocusedStation();
   void cleanFocusedStation();
@@ -400,6 +443,18 @@ class SpaSim {
   };
   std::vector<SpaWalker> walkers() const;
 
+  // Overlay sprite for a shown client (wish / trauma / question / sleep / personal nirvana). Empty when none.
+  struct ClientSprite {
+    int index = 0;
+    float x = 0;
+    float y = 0;
+    std::string kind;  // wish, trauma_easy, trauma_hard, question, sleep, personal_nirvana
+  };
+  std::vector<ClientSprite> sprites() const;
+  bool drinkOwned(DrinkKind kind) const;
+  bool drinkReady(DrinkKind kind) const;
+  int drinksServed() const { return drinksServed_; }
+
   // Karma, nirvana, selection and each client's phase. Time and the walk position are not part of it, so a snapshot
   // can be rewritten on a timer without treating every tick as a new day.
   std::string resumeKey() const;
@@ -432,13 +487,18 @@ class SpaSim {
     double wishGate = 0;   // earliest time a Waiting client may be seated again
     int services = 0;      // completed services this visit
     double readyAt = 0;    // clock time when this client became Ready
+    int drinkKind = -1;    // DrinkKind served and pending station apply, or -1
+    TraumaHelp traumaHelp = TraumaHelp::None;
+    double helpLeft = 0;       // time_when_trauma countdown while Helping
+    double incidentLeft = 0;   // wait_fail / wait_trauma window while Needs
+    bool sleep = false;        // sleep sprite after a long station (logged only)
     int logX = 0;
     int logY = 0;
     bool hasLog = false;
   };
 
   struct BuildJob {
-    enum class Kind { Station, Platform, Seat, Fix, Clean, Chair, Table, Soothers } kind = Kind::Station;
+    enum class Kind { Station, Platform, Seat, Fix, Clean, Chair, Table, Soothers, Drink } kind = Kind::Station;
     std::string type;
     int cell = -1;
     int station = -1;
@@ -447,6 +507,7 @@ class SpaSim {
     float y = 0;
     int cost = 0;
     int seatsAfter = 0;
+    int drinkKind = -1;  // DrinkKind when kind == Drink
   };
 
   void note(const std::string& line);
@@ -480,6 +541,15 @@ class SpaSim {
   static const char* buildKindName(BuildJob::Kind kind);
   static bool parseBuildKind(std::string_view name, BuildJob::Kind& kind);
   void applyTrauma(std::size_t client);
+  void callTraumaHelp(std::size_t client);
+  void tickIncidents(double dt);
+  void tickDrinkPrep(double dt);
+  void serveDrinkToSelected(DrinkKind kind);
+  void applyDrinkBonuses(std::size_t client, int station, int& extra, double& extraTime);
+  static int drinkIndex(DrinkKind kind);
+  static std::optional<DrinkKind> parseDrinkDevice(std::string_view id);
+  static const char* drinkName(DrinkKind kind);
+  static const char* traumaHelpName(TraumaHelp help);
   void applyLossNirvana(std::size_t client);
   void enterNirvanaRoom(std::size_t client);
   void postRoomMode(int rangeMode);
@@ -552,6 +622,14 @@ class SpaSim {
   std::string pendingStation_;
   bool pendingPlatform_ = false;
   std::vector<BuildJob> builds_;
+  int drinkOwned_[3] = {0, 0, 0};
+  int drinkReady_[3] = {0, 0, 0};  // build complete
+  int drinkCups_[3] = {0, 0, 0};   // prepped servings ready to hand over
+  int drinksServed_ = 0;
+  int drinkPrep_ = -1;
+  double drinkPrepLeft_ = 0;
+  float drinkX_[3] = {306.f, 306.f, 306.f};
+  float drinkY_[3] = {280.f, 280.f, 280.f};
 };
 
 }  // namespace choco::games::rachel

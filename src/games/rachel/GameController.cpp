@@ -581,6 +581,21 @@ void GameController::onFurnitureTable(const std::string& id, const std::string& 
   if (spa_) spa_->onFurnitureTable(id, tier);
 }
 
+void GameController::onDrinkDown(const std::string& deviceId) {
+  if (spa_) spa_->onDrinkDown(deviceId);
+  else ctx_.log.write("[rachel] OnDrinkDown ignored");
+}
+
+void GameController::onClickDrinkDevice(DrinkKind kind) {
+  if (spa_) spa_->onClickDrinkDevice(kind);
+  else ctx_.log.write("[rachel] OnClickDrinkDevice ignored");
+}
+
+void GameController::onEndWorkDrink(DrinkKind kind) {
+  if (spa_) spa_->onEndWorkDrink(kind);
+  else ctx_.log.write("[rachel] OnEndWorkDrink ignored");
+}
+
 void GameController::onWin() {
   if (state_ != 7) {
     ctx_.log.write("[rachel] Win ignored");
