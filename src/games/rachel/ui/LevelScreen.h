@@ -17,10 +17,14 @@ class LevelScreen : public SceneScreen {
   ~LevelScreen() override;
 
   // Reads the level out of config.xml, loads its scene and GUI, places the start stations and starts the clock.
-  // False leaves the screen empty; the handoff log has already been written.
-  bool open(const std::string& configXml, const std::string& location, const std::string& level, double nowMs);
+  // `resume` reloads profiles/<user>/spa_level.txt (OnBeginLevelFromPrefs) instead of a fresh day. False leaves the
+  // screen empty; the handoff log has already been written.
+  bool open(const std::string& configXml, const std::string& location, const std::string& level, double nowMs, bool resume);
   void retry();
   void stop();
+  // A resolved day (win or fail) must not remain a mid-day Continue. A day still on the clock is left on disk.
+  void discardSnapshot();
+  void deactivate() override;
   std::string summary() const;
   int karma() const;
   // The crown fillDialog scored for the open result dialog. None until that dialog is filled, and none again after retry.
@@ -44,9 +48,20 @@ class LevelScreen : public SceneScreen {
   void hideInDialog(const char* name) const;
   void setCrown(const char* image) const;
   std::string awardLabel(GuruTier tier) const;
+  void persist(bool force);
+  void clearSnapshot();
+  void forgetSnapshotForNewDay();
+  bool eraseSnapshotFile();
+  bool tryRestore();
+  std::string snapshotRel() const;
+  void armSnapshot(double nowMs);
 
   std::unique_ptr<SpaSim> sim_;
   SpaLevelPlan plan_;
+  std::string location_, level_;
+  bool snapshotCleared_ = false;
+  std::string savedKey_;
+  double savedAtMs_ = -1;
   std::unique_ptr<Scene> gui_;
   int guiId_ = 0;
   double last_ = -1;

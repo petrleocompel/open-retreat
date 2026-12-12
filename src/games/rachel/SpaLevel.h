@@ -10,6 +10,7 @@
 // the CPP_* scene verbs are not simulated.
 
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -70,6 +71,35 @@ std::vector<gfx::PointF> readWaitingPoints(std::string_view zoneXml);
 
 enum class SpaEnd { None, Win, FailClients, FailKarma };
 
+// One mid-day spa, written under the current user's profile as profiles/<folder>/spa_level.txt (rachel-spa 1).
+// Continue reads it back (OnBeginLevelFromFile / OnBeginLevelFromPrefs). A resolved day deletes the file.
+struct SpaSnapshot {
+  std::string location;
+  std::string level;
+  double time = 0;
+  int karma = 0;
+  int nirvana = 0;
+  int selected = -1;
+  struct Client {
+    std::string phase;  // scheduled, waiting, serving, departed, left
+    int station = -1;
+    double serveLeft = 0;
+    int award = 0;
+    float x = 0, y = 0;
+    float dirX = 0, dirY = 1;
+    float fromX = 0, fromY = 0, goalX = 0, goalY = 0;
+    bool shown = false;
+    bool walking = false;
+    double walkLeft = 0, walkDur = 0;
+  };
+  std::vector<Client> clients;
+};
+
+// "profiles/<folder>/spa_level.txt", or empty when `folder` is not a single safe path segment.
+std::string spaSnapshotRel(std::string_view folder);
+std::string writeSpaSnapshot(const SpaSnapshot& snap);
+std::optional<SpaSnapshot> readSpaSnapshot(std::string_view text);
+
 // The clock, the queue and the stations. It does not draw. `log` receives the trace lines, each already prefixed
 // with "[rachel] ".
 class SpaSim {
@@ -88,6 +118,8 @@ class SpaSim {
 
   bool playing() const { return playing_; }
   bool stopped() const { return stopped_; }
+  // A day that is still on the clock: Continue can resume it. A win or a fail cannot.
+  bool resumable() const { return playing_ && !stopped_ && end_ == SpaEnd::None; }
   SpaEnd end() const { return end_; }
   // The end that has not been shown yet, or None. One dialog per resolution.
   SpaEnd takeEnd();
@@ -115,6 +147,13 @@ class SpaSim {
     bool walking = false;
   };
   std::vector<SpaWalker> walkers() const;
+
+  // Karma, nirvana, selection and each client's phase. Time and the walk position are not part of it, so a snapshot
+  // can be rewritten on a timer without treating every tick as a new day.
+  std::string resumeKey() const;
+  SpaSnapshot capture(const std::string& location, const std::string& level) const;
+  // False (and unchanged) when this sim has already started, or the snapshot's client list does not match the plan.
+  bool restore(const SpaSnapshot& snap);
 
  private:
   enum class Phase { Scheduled, Waiting, Serving, Departed, Left };
@@ -153,6 +192,7 @@ class SpaSim {
   bool nearestClient(float x, float y, int& index) const;
   bool nearestStation(float x, float y, int& index) const;
   void tryAssign(int client, int station);
+  static const char* phaseName(Phase phase);
 
   SpaLevelPlan plan_;
   std::function<void(const std::string&)> log_;

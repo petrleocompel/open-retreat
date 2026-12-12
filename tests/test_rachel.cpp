@@ -14,6 +14,7 @@
 #include "games/rachel/LevelGoals.h"
 #include "games/rachel/SpaLevel.h"
 #include "games/rachel/scene/SceneDoc.h"
+#include "sdk/Users.h"
 
 using namespace choco;
 
@@ -291,6 +292,93 @@ TEST_CASE("rachel spa: a client walks door, waiting spot, station, exit") {
   CHECK(toStationLeg == 1);
   CHECK(toExit == 1);
   CHECK(ats >= 2);
+}
+
+TEST_CASE("rachel spa: a mid-day snapshot restores the clock, the score and the client") {
+  games::rachel::SpaLevelPlan plan;
+  plan.goals.clients = 2;
+  plan.goals.karma = 500;
+  plan.daySeconds = 40;
+  plan.hasDoor = true;
+  plan.door = {0, 0};
+  plan.hasExit = true;
+  plan.exitPoint = {0, 80};
+  plan.waiting = {{40, 0}};
+  plan.clients.push_back({0, 30, {"R4"}});
+  plan.stations.push_back({"R4", 5, 2, 50});
+
+  std::vector<std::string> lines;
+  games::rachel::SpaSim sim(plan, [&](const std::string& line) { lines.push_back(line); });
+  sim.placeStation("R4", 40, 40);
+  sim.start();
+  sim.tick(0.05);
+  CHECK(sim.press(40, 0));
+  CHECK(sim.press(40, 40));
+  sim.tick(0.05);
+  CHECK(sim.resumable());
+  CHECK(sim.karma() == 0);
+  const games::rachel::SpaSnapshot taken = sim.capture("location00", "level00");
+  CHECK(taken.clients.size() == 1);
+  CHECK(taken.clients[0].phase == "serving");
+  CHECK(taken.clients[0].walking);
+  CHECK(taken.time == doctest::Approx(0.1));
+  const std::string text = games::rachel::writeSpaSnapshot(taken);
+  const std::optional<games::rachel::SpaSnapshot> back = games::rachel::readSpaSnapshot(text);
+  REQUIRE(back);
+  CHECK(back->location == "location00");
+  CHECK(back->karma == 0);
+  CHECK(back->clients[0].phase == "serving");
+  CHECK(back->clients[0].walking);
+  CHECK(back->clients[0].serveLeft == doctest::Approx(taken.clients[0].serveLeft));
+  CHECK(back->clients[0].x == doctest::Approx(taken.clients[0].x).epsilon(0.001));
+  CHECK_FALSE(games::rachel::readSpaSnapshot("nope"));
+  CHECK_FALSE(games::rachel::readSpaSnapshot("rachel-spa 1\nlocation location00\n"));
+  CHECK(games::rachel::spaSnapshotRel("Avery") == "profiles/Avery/spa_level.txt");
+  CHECK(games::rachel::spaSnapshotRel("..").empty());
+  CHECK(games::rachel::spaSnapshotRel("a/b").empty());
+
+  const std::filesystem::path dir = std::filesystem::path(CHOCO_TEST_OUT) / "rachel_snapshot";
+  std::filesystem::remove_all(dir);
+  sdk::UserStore users(dir.string());
+  REQUIRE(users.create("Avery") == 0);
+  const std::string rel = games::rachel::spaSnapshotRel(users.folder(0));
+  REQUIRE(users.writeFile(rel, text));
+  REQUIRE(users.readFile(rel) == text);
+
+  lines.clear();
+  games::rachel::SpaSim again(plan, [&](const std::string& line) { lines.push_back(line); });
+  again.placeStation("R4", 40, 40);
+  REQUIRE(again.restore(*back));
+  CHECK(again.resumable());
+  CHECK(again.time() == doctest::Approx(0.1));
+  REQUIRE(again.walkers().size() == 1);
+  CHECK(again.walkers()[0].walking);
+  CHECK(again.walkers()[0].x == doctest::Approx(taken.clients[0].x).epsilon(0.001));
+  CHECK_FALSE(again.restore(*back));  // already started
+  again.tick(taken.clients[0].serveLeft + 0.05);
+  CHECK(again.karma() == 100);
+  CHECK(again.nirvana() == 1);
+  CHECK(again.end() == games::rachel::SpaEnd::None);
+  int restores = 0, phases = 0, clocks = 0;
+  for (const std::string& line : lines) {
+    restores += line.find("[rachel] restore clients=1 karma=0 nirvana=0") == 0;
+    phases += line.find("[rachel] restore client 0 phase=serving") == 0;
+    clocks += line.find("[rachel] clock started") == 0;
+  }
+  CHECK(restores == 1);
+  CHECK(phases == 1);
+  CHECK(clocks == 0);
+
+  games::rachel::SpaSnapshot other = *back;
+  other.clients.push_back(other.clients[0]);
+  games::rachel::SpaSim reject(plan, [](const std::string&) {});
+  CHECK_FALSE(reject.restore(other));
+  CHECK_FALSE(reject.resumable());
+
+  REQUIRE(users.removeFile(rel));
+  CHECK_FALSE(users.readFile(rel));
+  CHECK(users.removeFile(rel));
+  CHECK_FALSE(users.removeFile("../spa_level.txt"));
 }
 
 TEST_CASE("rachel cadi project: a UI cue, a service cue and a music bed, plus stops") {

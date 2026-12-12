@@ -82,6 +82,8 @@ class UserStore {
 
   // Replaces a file below the root through a temporary file and a rename. `rel` must already be a safe relative path.
   bool writeFile(const std::string& rel, std::string_view data) const;
+  // Removes a file below the root. A missing file is success. `rel` must be a safe relative path (no "..").
+  bool removeFile(const std::string& rel) const;
   // The whole file below the root, or nothing when it is missing (always nothing with an empty root).
   std::optional<std::string> readFile(const std::string& rel) const;
 

@@ -113,6 +113,10 @@ void exitLevel(ScriptContext& ctx) {
   if (auto* game = controller(ctx)) game->onExitLevel();
 }
 
+void leaveToMap(ScriptContext& ctx) {
+  if (auto* game = controller(ctx)) game->onLeaveToMap();
+}
+
 void ignore(ScriptContext&) {}
 
 bool sameText(ScriptContext&, const std::string& a, const std::string& b) { return a == b; }
@@ -345,6 +349,7 @@ class RachelModule : public script::GameModule {
     script::bind<retryLevel>(L, ctx, "OnRetry");
     script::bind<winLevel>(L, ctx, "Win");
     script::bind<exitLevel>(L, ctx, "OnExit");
+    script::bind<leaveToMap>(L, ctx, "OnExitToMap");
     script::bind<exitLevel>(L, ctx, "OnToMap");
     script::bind<exitLevel>(L, ctx, "ReturnToMap");
     script::bind<sameText>(L, ctx, "isEqual");

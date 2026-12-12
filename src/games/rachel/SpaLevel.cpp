@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <sstream>
 
 #include "assets/Xml.h"
 #include "games/rachel/scene/SceneDoc.h"
@@ -481,6 +482,226 @@ std::vector<SpaSim::SpaWalker> SpaSim::walkers() const {
     out.push_back({static_cast<int>(i), r.pos.x, r.pos.y, r.dirX, r.dirY, r.walking});
   }
   return out;
+}
+
+std::string spaSnapshotRel(std::string_view folder) {
+  if (folder.empty() || folder == "." || folder == ".." || folder.find('/') != std::string_view::npos ||
+      folder.find('\\') != std::string_view::npos)
+    return {};
+  return "profiles/" + std::string(folder) + "/spa_level.txt";
+}
+
+std::string writeSpaSnapshot(const SpaSnapshot& snap) {
+  char buf[640];
+  std::snprintf(buf, sizeof buf, "rachel-spa 1\nlocation %s\nlevel %s\ntime %.3f\nkarma %d\nnirvana %d\nselected %d\n",
+                snap.location.c_str(), snap.level.c_str(), snap.time, snap.karma, snap.nirvana, snap.selected);
+  std::string out = buf;
+  for (std::size_t i = 0; i < snap.clients.size(); ++i) {
+    const SpaSnapshot::Client& c = snap.clients[i];
+    std::snprintf(buf, sizeof buf,
+                  "client %zu phase %s station %d serve %.3f award %d x %.3f y %.3f shown %d walking %d dx %.3f dy %.3f "
+                  "fx %.3f fy %.3f gx %.3f gy %.3f left %.3f dur %.3f\n",
+                  i, c.phase.c_str(), c.station, c.serveLeft, c.award, c.x, c.y, c.shown ? 1 : 0, c.walking ? 1 : 0, c.dirX,
+                  c.dirY, c.fromX, c.fromY, c.goalX, c.goalY, c.walkLeft, c.walkDur);
+    out += buf;
+  }
+  return out;
+}
+
+namespace {
+
+std::vector<std::string> snapshotLines(std::string_view text) {
+  std::vector<std::string> lines;
+  std::size_t i = 0;
+  while (i < text.size()) {
+    std::size_t e = text.find('\n', i);
+    if (e == std::string_view::npos) e = text.size();
+    std::size_t end = e;
+    if (end > i && text[end - 1] == '\r') --end;
+    lines.emplace_back(text.substr(i, end - i));
+    i = e < text.size() ? e + 1 : e;
+  }
+  return lines;
+}
+
+bool word(std::istream& in, const char* expect) {
+  std::string got;
+  return static_cast<bool>(in >> got) && got == expect;
+}
+
+}  // namespace
+
+std::optional<SpaSnapshot> readSpaSnapshot(std::string_view text) {
+  const std::vector<std::string> lines = snapshotLines(text);
+  if (lines.empty() || lines[0] != "rachel-spa 1") return std::nullopt;
+  SpaSnapshot snap;
+  bool sawTime = false, sawKarma = false, sawNirvana = false, sawSelected = false;
+  int expect = 0;
+  for (std::size_t li = 1; li < lines.size(); ++li) {
+    if (lines[li].empty()) continue;
+    std::istringstream in(lines[li]);
+    std::string key;
+    if (!(in >> key)) return std::nullopt;
+    if (key == "location") {
+      if (!(in >> snap.location) || snap.location.empty()) return std::nullopt;
+    } else if (key == "level") {
+      if (!(in >> snap.level) || snap.level.empty()) return std::nullopt;
+    } else if (key == "time") {
+      if (!(in >> snap.time)) return std::nullopt;
+      sawTime = true;
+    } else if (key == "karma") {
+      if (!(in >> snap.karma)) return std::nullopt;
+      sawKarma = true;
+    } else if (key == "nirvana") {
+      if (!(in >> snap.nirvana)) return std::nullopt;
+      sawNirvana = true;
+    } else if (key == "selected") {
+      if (!(in >> snap.selected)) return std::nullopt;
+      sawSelected = true;
+    } else if (key == "client") {
+      SpaSnapshot::Client c;
+      int index = -1, shown = 0, walking = 0;
+      if (!(in >> index) || !word(in, "phase") || !(in >> c.phase) || !word(in, "station") || !(in >> c.station) ||
+          !word(in, "serve") || !(in >> c.serveLeft) || !word(in, "award") || !(in >> c.award) || !word(in, "x") ||
+          !(in >> c.x) || !word(in, "y") || !(in >> c.y) || !word(in, "shown") || !(in >> shown) || !word(in, "walking") ||
+          !(in >> walking) || !word(in, "dx") || !(in >> c.dirX) || !word(in, "dy") || !(in >> c.dirY) || !word(in, "fx") ||
+          !(in >> c.fromX) || !word(in, "fy") || !(in >> c.fromY) || !word(in, "gx") || !(in >> c.goalX) ||
+          !word(in, "gy") || !(in >> c.goalY) || !word(in, "left") || !(in >> c.walkLeft) || !word(in, "dur") ||
+          !(in >> c.walkDur))
+        return std::nullopt;
+      if (index != expect) return std::nullopt;
+      if (c.phase != "scheduled" && c.phase != "waiting" && c.phase != "serving" && c.phase != "departed" &&
+          c.phase != "left")
+        return std::nullopt;
+      c.shown = shown != 0;
+      c.walking = walking != 0;
+      snap.clients.push_back(std::move(c));
+      ++expect;
+    } else {
+      return std::nullopt;
+    }
+  }
+  if (snap.location.empty() || snap.level.empty() || !sawTime || !sawKarma || !sawNirvana || !sawSelected)
+    return std::nullopt;
+  return snap;
+}
+
+const char* SpaSim::phaseName(Phase phase) {
+  switch (phase) {
+    case Phase::Scheduled: return "scheduled";
+    case Phase::Waiting: return "waiting";
+    case Phase::Serving: return "serving";
+    case Phase::Departed: return "departed";
+    case Phase::Left: return "left";
+  }
+  return "";
+}
+
+std::string SpaSim::resumeKey() const {
+  std::string key = std::to_string(karma_) + "/" + std::to_string(nirvana_) + "/" + std::to_string(selected_);
+  for (const ClientRun& r : runs_) {
+    key += "|";
+    key += phaseName(r.phase);
+    key += ",";
+    key += std::to_string(r.station);
+    key += r.shown ? ",1" : ",0";
+  }
+  return key;
+}
+
+SpaSnapshot SpaSim::capture(const std::string& location, const std::string& level) const {
+  SpaSnapshot snap;
+  snap.location = location;
+  snap.level = level;
+  snap.time = time_;
+  snap.karma = karma_;
+  snap.nirvana = nirvana_;
+  snap.selected = selected_;
+  snap.clients.reserve(runs_.size());
+  for (const ClientRun& r : runs_) {
+    SpaSnapshot::Client c;
+    c.phase = phaseName(r.phase);
+    c.station = r.station;
+    c.serveLeft = r.serveLeft;
+    c.award = r.award;
+    c.x = r.pos.x;
+    c.y = r.pos.y;
+    c.dirX = r.dirX;
+    c.dirY = r.dirY;
+    c.fromX = r.from.x;
+    c.fromY = r.from.y;
+    c.goalX = r.goal.x;
+    c.goalY = r.goal.y;
+    c.shown = r.shown;
+    c.walking = r.walking;
+    c.walkLeft = r.walkLeft;
+    c.walkDur = r.walkDur;
+    snap.clients.push_back(std::move(c));
+  }
+  return snap;
+}
+
+bool SpaSim::restore(const SpaSnapshot& snap) {
+  if (startedOnce_ || stopped_ || snap.clients.size() != runs_.size()) return false;
+  if (snap.time < 0) return false;
+  std::vector<ClientRun> next(runs_.size());
+  std::vector<int> occ(occupant_.size(), -1);
+  for (std::size_t i = 0; i < snap.clients.size(); ++i) {
+    const SpaSnapshot::Client& c = snap.clients[i];
+    ClientRun r;
+    if (c.phase == "scheduled") r.phase = Phase::Scheduled;
+    else if (c.phase == "waiting") r.phase = Phase::Waiting;
+    else if (c.phase == "serving") r.phase = Phase::Serving;
+    else if (c.phase == "departed") r.phase = Phase::Departed;
+    else if (c.phase == "left") r.phase = Phase::Left;
+    else return false;
+    if (r.phase == Phase::Serving) {
+      if (c.station < 0 || static_cast<std::size_t>(c.station) >= occ.size()) return false;
+      if (occ[static_cast<std::size_t>(c.station)] >= 0) return false;
+      occ[static_cast<std::size_t>(c.station)] = static_cast<int>(i);
+    }
+    r.station = c.station;
+    r.serveLeft = c.serveLeft;
+    r.award = c.award;
+    r.pos = {c.x, c.y};
+    r.dirX = c.dirX;
+    r.dirY = c.dirY;
+    r.from = {c.fromX, c.fromY};
+    r.goal = {c.goalX, c.goalY};
+    r.shown = c.shown;
+    r.walking = c.walking;
+    r.walkLeft = c.walkLeft;
+    r.walkDur = c.walkDur;
+    r.hasLog = true;
+    r.logX = rounded(c.x);
+    r.logY = rounded(c.y);
+    next[i] = r;
+  }
+  runs_ = std::move(next);
+  occupant_ = std::move(occ);
+  selected_ = snap.selected >= 0 && static_cast<std::size_t>(snap.selected) < runs_.size() ? snap.selected : -1;
+  time_ = snap.time;
+  karma_ = snap.karma;
+  nirvana_ = snap.nirvana;
+  startedOnce_ = true;
+  playing_ = true;
+  stopped_ = false;
+  end_ = SpaEnd::None;
+  endFresh_ = false;
+  hudKarma_ = -1;
+  hudNirvana_ = -1;
+  char buf[160];
+  std::snprintf(buf, sizeof buf, "[rachel] restore clients=%zu karma=%d nirvana=%d t=%.1f", runs_.size(), karma_, nirvana_,
+                time_);
+  note(buf);
+  for (std::size_t i = 0; i < runs_.size(); ++i) {
+    const ClientRun& r = runs_[i];
+    std::snprintf(buf, sizeof buf, "[rachel] restore client %zu phase=%s at %d,%d", i, phaseName(r.phase), rounded(r.pos.x),
+                  rounded(r.pos.y));
+    note(buf);
+  }
+  hud();
+  return true;
 }
 
 bool SpaSim::press(float x, float y) {

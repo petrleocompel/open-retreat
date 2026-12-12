@@ -394,6 +394,17 @@ bool UserStore::logScore(double score, std::string_view a, std::string_view b, c
 
 bool UserStore::writeFile(const std::string& rel, std::string_view data) const { return writeAtomic(rel, data); }
 
+bool UserStore::removeFile(const std::string& rel) const {
+  if (!persistent()) return true;
+  if (rel.empty() || rel.front() == '/' || rel.front() == '\\' || rel.find("..") != std::string::npos) return false;
+  const fs::path target = platform::pathFromUtf8(root_) / platform::pathFromUtf8(rel);
+  std::error_code ec;
+  if (!fs::is_regular_file(target, ec)) return true;
+  fs::remove(target, ec);
+  if (!ec) platform::syncUserDir();
+  return !ec;
+}
+
 std::optional<std::string> UserStore::readFile(const std::string& rel) const {
   std::string out;
   if (!persistent() || !readWhole(rel, out)) return std::nullopt;

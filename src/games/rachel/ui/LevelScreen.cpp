@@ -9,6 +9,7 @@
 #include "games/rachel/RachelWorld.h"
 #include "script/ScriptContext.h"
 #include "script/ScriptHost.h"
+#include "sdk/Users.h"
 #include "ui/Window.h"
 #include "ui/widgets/Widgets.h"
 
@@ -55,11 +56,15 @@ void showQuiet(Scene& scene, SceneObject& obj) {
 LevelScreen::LevelScreen(script::ScriptContext& ctx) : SceneScreen(ctx, "CanlLevelScreen") {}
 
 LevelScreen::~LevelScreen() {
+  if (sim_ && sim_->resumable() && !snapshotCleared_) persist(true);
   if (guiId_)
     if (RachelWorld* w = worldOf(ctx_)) w->unregisterScene(guiId_);
 }
 
-bool LevelScreen::open(const std::string& configXml, const std::string& location, const std::string& level, double nowMs) {
+bool LevelScreen::open(const std::string& configXml, const std::string& location, const std::string& level, double nowMs,
+                       bool resume) {
+  location_ = location;
+  level_ = level;
   plan_ = readSpaLevel(configXml, location, level);
   if (!plan_.found) {
     log("[rachel] level " + location + " " + level + " is not in configs/config.xml");
@@ -115,7 +120,15 @@ bool LevelScreen::open(const std::string& configXml, const std::string& location
   log("[rachel] guru thresholds clients=" + std::to_string(plan_.goals.guruClients) +
       " karma=" + std::to_string(plan_.goals.guruKarma) + " silver=" + std::to_string(plan_.goals.guruSilver) +
       " gold=" + std::to_string(plan_.goals.guruGold));
-  sim_->start();
+  if (resume && tryRestore()) {
+    armSnapshot(nowMs);
+  } else {
+    if (resume) log("[rachel] OnBeginLevelFromPrefs missed; fresh start");
+    // Start, and a snapshot that does not match this level, begin a new day. Continue will not resume the old one.
+    forgetSnapshotForNewDay();
+    sim_->start();
+    armSnapshot(nowMs);
+  }
   refreshHud();
   if (gui_) {
     const int levelNumber = (level.size() > 6 ? std::atoi(level.c_str() + 6) : 0) + 1;
@@ -192,13 +205,96 @@ void LevelScreen::retry() {
   dialogFilled_ = false;
   spriteNoted_ = false;
   award_ = {};
+  snapshotCleared_ = false;
   sim_->retry();
+  armSnapshot(last_);
   refreshHud();
 }
 
 void LevelScreen::stop() {
   wantDialog_ = false;
+  if (sim_ && sim_->resumable() && !snapshotCleared_) persist(true);
   if (sim_) sim_->stop();
+}
+
+void LevelScreen::discardSnapshot() {
+  if (sim_ && sim_->end() == SpaEnd::None) return;
+  clearSnapshot();
+}
+
+void LevelScreen::deactivate() {
+  if (sim_ && sim_->resumable() && !snapshotCleared_) persist(true);
+  SceneScreen::deactivate();
+}
+
+std::string LevelScreen::snapshotRel() const {
+  if (!ctx_.users || ctx_.users->current() < 0) return {};
+  return spaSnapshotRel(ctx_.users->folder(ctx_.users->current()));
+}
+
+bool LevelScreen::eraseSnapshotFile() {
+  const std::string rel = snapshotRel();
+  if (rel.empty() || !ctx_.users) return false;
+  const std::optional<std::string> existing = ctx_.users->readFile(rel);
+  if (!existing || existing->empty()) return false;
+  if (!ctx_.users->removeFile(rel)) {
+    log("[rachel] level snapshot clear failed");
+    return false;
+  }
+  return true;
+}
+
+void LevelScreen::clearSnapshot() {
+  if (snapshotCleared_) return;
+  snapshotCleared_ = true;
+  savedKey_.clear();
+  if (eraseSnapshotFile()) log("[rachel] level snapshot cleared");
+}
+
+void LevelScreen::forgetSnapshotForNewDay() {
+  snapshotCleared_ = false;
+  savedKey_.clear();
+  savedAtMs_ = -1;
+  if (eraseSnapshotFile()) log("[rachel] level snapshot cleared");
+}
+
+void LevelScreen::armSnapshot(double nowMs) {
+  snapshotCleared_ = false;
+  savedKey_ = sim_ ? sim_->resumeKey() : std::string();
+  savedAtMs_ = nowMs;
+}
+
+bool LevelScreen::tryRestore() {
+  const std::string rel = snapshotRel();
+  if (rel.empty() || !ctx_.users || !sim_) return false;
+  const std::optional<std::string> text = ctx_.users->readFile(rel);
+  if (!text) return false;
+  const std::optional<SpaSnapshot> snap = readSpaSnapshot(*text);
+  if (!snap || snap->location != location_ || snap->level != level_) return false;
+  return sim_->restore(*snap);
+}
+
+void LevelScreen::persist(bool force) {
+  if (snapshotCleared_ || !sim_ || !sim_->resumable()) return;
+  const std::string key = sim_->resumeKey();
+  const bool changed = key != savedKey_;
+  const bool due = savedAtMs_ < 0 || last_ - savedAtMs_ >= 2000.0;
+  if (!force && !changed && !due) return;
+  const std::string rel = snapshotRel();
+  if (rel.empty() || !ctx_.users) return;
+  const SpaSnapshot snap = sim_->capture(location_, level_);
+  if (!ctx_.users->writeFile(rel, writeSpaSnapshot(snap))) {
+    log("[rachel] level snapshot failed");
+    return;
+  }
+  savedKey_ = key;
+  savedAtMs_ = last_ < 0 ? 0 : last_;
+  if (force || changed) {
+    char buf[192];
+    std::snprintf(buf, sizeof buf, "[rachel] level snapshot saved %s %s karma=%d nirvana=%d t=%.1f clients=%zu",
+                  location_.c_str(), level_.c_str(), snap.karma, snap.nirvana, snap.time, snap.clients.size());
+    log(buf);
+  }
 }
 
 int LevelScreen::karma() const { return sim_ ? sim_->karma() : 0; }
@@ -222,6 +318,8 @@ void LevelScreen::update(double nowMs) {
     refreshHud();
     noteSprite();
   }
+  if (sim_ && sim_->end() != SpaEnd::None) clearSnapshot();
+  else if (sim_ && sim_->resumable()) persist(false);
   if (sim_)
     if (const SpaEnd end = sim_->takeEnd(); end != SpaEnd::None) openDialog(end);
   if (wantDialog_) fillDialog();

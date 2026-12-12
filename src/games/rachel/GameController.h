@@ -50,7 +50,10 @@ class GameController {
   // OnLevelDown(id): id is location0Nlevel0M. A locked level is logged and does not post 0xb.
   void onLevelDown(const std::string& id);
   // OnContinueButtonDown: the map's play button, at the saved last_location / last_level.
+  // A mid-day snapshot skips the pre-level dialog and resumes the day (OnBeginLevelFromPrefs).
   void onContinue();
+  // The level GUI's Menu button. A day still on the clock is snapshotted; a resolved day is not.
+  void onLeaveToMap();
   // OnBuyRetreatButtunClick: buying a retreat, not starting a level.
   void onBuyRetreat();
   // OnStartLevel: the pre-level dialog's start button. Hands the selection off once and starts the spa.
@@ -93,7 +96,9 @@ class GameController {
   void notYet(int from, int to);        // the level-result rows (M4)
   void refreshMap();
   void openPreLevel();
-  void beginSpa();
+  void beginSpa(bool resume);
+  // True when profiles/<user>/spa_level.txt is a mid-day snapshot of this location and level.
+  bool hasMidDaySnapshot(int location, int level) const;
   // Bamboo Island level 1 is always open. A later level opens when the previous one is won. The next retreat
   // opens when the previous retreat's last level (index 9) is won. That last step is not reached by winning level 1.
   bool levelOpen(int location, int level) const;
@@ -114,6 +119,7 @@ class GameController {
   double now_ = 0, last_ = -1, bootWait_ = 0;
   std::string location_, level_;  // +0x1010, +0x1014: empty until a level is chosen
   bool handedOff_ = false;        // OnStartLevel runs its handoff once per start
+  bool resumeSnapshot_ = false;   // Continue found a mid-day file; startLevel resumes it instead of the pre-level dialog
   std::string configXml_;
   bool configRead_ = false;
   std::unique_ptr<MainMenuScreen> menu_;

@@ -356,14 +356,31 @@ void GameController::refreshMap() {
 
 // OnLevelDown (0x4c8620). The original always posts 0xb when the dot has a parent; locked dots are not hit-testable.
 // The check is here as well, so a dot that is still hit-testable cannot start a level past the open one.
+bool GameController::hasMidDaySnapshot(int location, int level) const {
+  sdk::UserStore* users = ctx_.users.get();
+  if (!users || users->current() < 0) return false;
+  const std::string rel = spaSnapshotRel(users->folder(users->current()));
+  if (rel.empty()) return false;
+  const std::optional<std::string> text = users->readFile(rel);
+  if (!text) return false;
+  const std::optional<SpaSnapshot> snap = readSpaSnapshot(*text);
+  if (!snap) return false;
+  char locId[32], lvlId[32];
+  std::snprintf(locId, sizeof locId, "location0%d", location);
+  std::snprintf(lvlId, sizeof lvlId, "level0%d", level);
+  return snap->location == locId && snap->level == lvlId && !snap->clients.empty();
+}
+
 void GameController::onLevelDown(const std::string& id) {
   script::soundEvent(ctx_, "stop_music");
   int loc = 0, lvl = 0;
   if (!parseLevelId(id, loc, lvl)) {
+    resumeSnapshot_ = false;
     ctx_.log.write("[rachel] OnLevelDown ignored " + id);
     return;
   }
   if (!levelOpen(loc, lvl)) {
+    resumeSnapshot_ = false;
     ctx_.log.write("[rachel] locked " + id);
     return;
   }
@@ -378,19 +395,39 @@ void GameController::onLevelDown(const std::string& id) {
 }
 
 // OnContinueButtonDown (0x4c7040): continue at the saved location and level, then the same path as a level dot.
+// A mid-day file skips the pre-level dialog. After a win or a fail the file is gone, so Continue opens pre-level.
 void GameController::onContinue() {
   int loc = -1, lvl = -1;
   if (sdk::UserStore* users = ctx_.users.get()) {
     loc = std::atoi(users->pref("last_location", "-1").c_str());
     lvl = std::atoi(users->pref("last_level", "-1").c_str());
   }
+  resumeSnapshot_ = false;
   if (loc < 0 || lvl < 0 || !levelOpen(loc, lvl)) {
     ctx_.log.write("[rachel] continue ignored");
     return;
   }
+  if (hasMidDaySnapshot(loc, lvl)) {
+    resumeSnapshot_ = true;
+    if (sdk::UserStore* users = ctx_.users.get())
+      ctx_.log.write("[rachel] OnBeginLevelFromFile " + spaSnapshotRel(users->folder(users->current())));
+    char prefs[80];
+    std::snprintf(prefs, sizeof prefs, "[rachel] OnBeginLevelFromPrefs location0%d level0%d", loc, lvl);
+    ctx_.log.write(prefs);
+  }
   char id[40];
   std::snprintf(id, sizeof id, "location0%dlevel0%d", loc, lvl);
   onLevelDown(id);
+}
+
+void GameController::onLeaveToMap() {
+  ctx_.log.write("[rachel] OnExitToMap");
+  if (state_ != 7) {
+    ctx_.log.write("[rachel] OnExitToMap ignored");
+    return;
+  }
+  // Event 4 returns to the map. stop() writes a mid-day snapshot and leaves a resolved day cleared.
+  postEvent(4);
 }
 
 void GameController::onBuyRetreat() {
@@ -404,6 +441,13 @@ void GameController::startLevel(int, int) {
   if (!levelScreen_) {
     levelScreen_ = std::make_unique<SceneScreen>(ctx_, "CanlLevelScreen");
     ctx_.log.write("[rachel] screen CanlLevelScreen");
+  }
+  if (resumeSnapshot_) {
+    resumeSnapshot_ = false;
+    handedOff_ = true;
+    beginSpa(true);
+    if (spa_) saveContinue();
+    return;
   }
   swapTo(sceneScreen(loading_, "CanlLoadingScreen", "scenes/loading/loading.sxm"));
   openPreLevel();
@@ -445,14 +489,14 @@ void GameController::onStartLevel() {
   if (handedOff_) return;
   handedOff_ = true;
   ctx_.log.write("[rachel] handoff " + location_ + " " + level_);
-  beginSpa();
+  beginSpa(false);
   if (spa_) saveContinue();
 }
 
-void GameController::beginSpa() {
+void GameController::beginSpa(bool resume) {
   if (!configRead_) goalsOf(numberAfter(location_, 9), numberAfter(level_, 6));
   auto screen = std::make_unique<LevelScreen>(ctx_);
-  if (!screen->open(configXml_, location_, level_, now_)) {
+  if (!screen->open(configXml_, location_, level_, now_, resume)) {
     ctx_.log.write("[rachel] level did not start");
     return;
   }
@@ -472,6 +516,7 @@ void GameController::onWin() {
     ctx_.log.write("[rachel] Win ignored");
     return;
   }
+  if (spa_) spa_->discardSnapshot();
   const int karma = spa_ ? spa_->karma() : 0;
   const std::string flag = location_ + level_;
   putPref(flag, "1");
@@ -488,8 +533,12 @@ void GameController::onWin() {
 }
 
 void GameController::onExitLevel() {
-  if (state_ == 7) postEvent(4);
-  else ctx_.log.write("[rachel] OnExit ignored");
+  if (state_ != 7) {
+    ctx_.log.write("[rachel] OnExit ignored");
+    return;
+  }
+  if (spa_) spa_->discardSnapshot();
+  postEvent(4);
 }
 
 std::string GameController::levelSummary() const { return spa_ ? spa_->summary() : std::string(); }
