@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "games/rachel/LevelGoals.h"
 #include "gfx/Renderer.h"
 
 namespace choco::script {
@@ -37,11 +38,24 @@ class GameController {
   SceneScreen* active() const { return active_; }
   MainMenuScreen* mainMenu() const { return menu_.get(); }
   SceneScreen* mapScreen() const { return map_.get(); }
+  // The level OnLevelDown selected. Empty until a level starts. M4 reads this after the pre-level Start button.
+  const std::string& location() const { return location_; }
+  const std::string& level() const { return level_; }
 
   // ---- the Lua callbacks the controller and its screens bind ----
   void onTexturesLoadingStart();
   void onSkipComics();
   void onTrophyRoomClose() { postEvent(0x11); }
+  // OnLevelDown(id): id is location0Nlevel0M. A locked level is logged and does not post 0xb.
+  void onLevelDown(const std::string& id);
+  // OnContinueButtonDown: the map's play button, at the saved last_location / last_level.
+  void onContinue();
+  // OnBuyRetreatButtunClick: buying a retreat, not starting a level.
+  void onBuyRetreat();
+  // OnStartLevel: the pre-level dialog's start button. Hands the selection to M4 once.
+  void onStartLevel();
+  // InitPreLevelWindow: fills the open pre-level dialog from the selected level.
+  void initPreLevelWindow();
 
   void draw(gfx::Renderer& r, gfx::PointF origin, float alpha) const;
 
@@ -67,7 +81,13 @@ class GameController {
   void trophyRoom(int from, int to);    // 0x477a60
   void closeTrophies(int from, int to); // 0x477af0
   void finalScreen(int from, int to);   // 0x477b60
-  void notYet(int from, int to);        // levels (M4)
+  void startLevel(int from, int to);    // 0x476800: CanlLevelScreen, then the pre-level dialog
+  void notYet(int from, int to);        // the level-result rows (M4)
+  void refreshMap();
+  void openPreLevel();
+  bool levelOpen(int location, int level) const;
+  // configs/config.xml, read once. Goals of location0N / level0M.
+  LevelGoals goalsOf(int location, int level);
 
   script::ScriptContext& ctx_;
   std::vector<Row> table_;
@@ -75,8 +95,11 @@ class GameController {
   int state_ = 0;
   double now_ = 0, last_ = -1, bootWait_ = 0;
   std::string location_, level_;  // +0x1010, +0x1014: empty until a level is chosen
+  bool handedOff_ = false;        // OnStartLevel runs its handoff once per start
+  std::string configXml_;
+  bool configRead_ = false;
   std::unique_ptr<MainMenuScreen> menu_;
-  std::unique_ptr<SceneScreen> map_, loading_, comics_, trophies_, final_;
+  std::unique_ptr<SceneScreen> map_, loading_, comics_, trophies_, final_, levelScreen_;
   std::vector<std::unique_ptr<SceneScreen>> retired_;
   SceneScreen* active_ = nullptr;
 };

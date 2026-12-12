@@ -9,6 +9,7 @@
 #include "games/rachel/RachelWorld.h"
 #include "games/rachel/ui/GameWindow.h"
 #include "games/rachel/ui/MainMenuScreen.h"
+#include "games/rachel/ui/MutantButton.h"
 #include "platform/PathUtil.h"
 #include "script/Loaders.h"
 #include "script/ScriptHost.h"
@@ -71,6 +72,30 @@ void play(ScriptContext& ctx) {
 void returnToMenu(ScriptContext& ctx) {
   if (auto* game = controller(ctx)) game->postEvent(0xa);
 }
+
+void levelDown(ScriptContext& ctx, std::string id) {
+  if (auto* game = controller(ctx)) game->onLevelDown(id);
+}
+
+void continueLevel(ScriptContext& ctx) {
+  if (auto* game = controller(ctx)) game->onContinue();
+}
+
+void buyRetreat(ScriptContext& ctx) {
+  if (auto* game = controller(ctx)) game->onBuyRetreat();
+}
+
+void startLevel(ScriptContext& ctx) {
+  if (auto* game = controller(ctx)) game->onStartLevel();
+}
+
+void initPreLevel(ScriptContext& ctx) {
+  if (auto* game = controller(ctx)) game->initPreLevelWindow();
+}
+
+void ignore(ScriptContext&) {}
+
+bool sameText(ScriptContext&, const std::string& a, const std::string& b) { return a == b; }
 
 void skipComics(ScriptContext& ctx) {
   if (auto* game = controller(ctx)) game->onSkipComics();
@@ -165,11 +190,22 @@ class RachelModule : public script::GameModule {
     script::bind<skipComics>(L, ctx, "OnSkipComics");
     script::bind<returnToMenu>(L, ctx, "OnMainButtonDown");
     script::bind<returnToMenu>(L, ctx, "ReturnToMainMenu");
+    script::bind<levelDown>(L, ctx, "OnLevelDown");
+    script::bind<continueLevel>(L, ctx, "OnContinueButtonDown");
+    script::bind<buyRetreat>(L, ctx, "OnBuyRetreatButtunClick");
+    script::bind<startLevel>(L, ctx, "OnStartLevel");
+    script::bind<initPreLevel>(L, ctx, "InitPreLevelWindow");
+    script::bind<sameText>(L, ctx, "isEqual");
+    for (const char* name : {"OnLevelMouseIn", "OnLevelMouseOut", "OnInfoMouseIn", "OnInfoMouseOut", "OnInfoPlayButtonDown",
+                             "ShowLevelInfo", "LocationExpanded", "LocationCollapsed", "EndLevelAnimStageCompleted",
+                             "OpenStartBuildings"})
+      script::bind<ignore>(L, ctx, name);
   }
 
   void registerWindowTypes(lua_State* L, ScriptContext& ctx) const override {
     for (const char* name : kWindowTypes) script::addWindowType(L, ctx, name);
     ctx.wm.addWindowType("GameWindow", [&ctx](ui::WindowManager& wm) { return std::make_unique<GameWindow>(wm, ctx); });
+    ctx.wm.addWindowType("CMutantButton", [&ctx](ui::WindowManager& wm) { return std::make_unique<MutantButton>(wm, ctx); });
   }
 
   void registerGlobals(lua_State* L, ScriptContext& ctx) const override {

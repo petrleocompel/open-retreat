@@ -2,6 +2,8 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <map>
+#include <string>
 
 #include "assets/Xml.h"
 
@@ -106,26 +108,130 @@ void readState(const pugi::xml_node& n, StateDoc& st) {
   readSets(n.child("in_sets"), st.inSets);
   readSets(n.child("out_sets"), st.outSets);
   st.inScript = rawText(n.child("in_script"));
+  // Shipped scenes put a state's enter script in <script>, not <in_script>.
+  if (st.inScript.empty()) st.inScript = rawText(n.child("script"));
   st.outScript = rawText(n.child("out_script"));
   st.inWindowScript = rawText(n.child("in_window_script"));
   st.outWindowScript = rawText(n.child("out_window_script"));
 }
 
-void readObject(const pugi::xml_node& n, ObjectDoc& obj) {
-  obj.type = n.attribute("type").value();
-  obj.id = n.attribute("id").value();
-  obj.attrs = attrsOf(n, {"type", "id"});
-  for (pugi::xml_node s = n.child("states").child("st"); s; s = s.next_sibling("st")) {
+// A <template> in <templates>: its child markup, and the attributes other than name (the %param% defaults).
+struct TemplateDoc {
+  std::map<std::string, std::string> defaults;
+  std::string inner;
+  bool statesOnly = false;  // the body is bare <st> elements (a states template)
+};
+
+struct XmlWriter : pugi::xml_writer {
+  std::string out;
+  void write(const void* data, std::size_t size) override { out.append(static_cast<const char*>(data), size); }
+};
+
+std::string nodeInner(const pugi::xml_node& n) {
+  XmlWriter w;
+  for (pugi::xml_node c = n.first_child(); c; c = c.next_sibling())
+    c.print(w, "", pugi::format_raw | pugi::format_no_declaration);
+  return w.out;
+}
+
+void replaceAll(std::string& s, const std::string& from, const std::string& to) {
+  if (from.empty()) return;
+  for (std::size_t i = 0; (i = s.find(from, i)) != std::string::npos; i += to.size()) s.replace(i, from.size(), to);
+}
+
+std::string substitute(std::string xml, const std::map<std::string, std::string>& params) {
+  for (const auto& [key, value] : params) replaceAll(xml, "%" + key + "%", value);
+  return xml;
+}
+
+using TemplateMap = std::map<std::string, TemplateDoc>;
+
+void readObject(const pugi::xml_node& n, ObjectDoc& obj, const TemplateMap& templates);
+
+void mergeTemplate(ObjectDoc& obj, const ObjectDoc& extra) {
+  if (obj.states.empty()) obj.states = extra.states;
+  if (!obj.mouseIn.present) obj.mouseIn = extra.mouseIn;
+  if (!obj.mouseOut.present) obj.mouseOut = extra.mouseOut;
+  if (!obj.mouseDown.present) obj.mouseDown = extra.mouseDown;
+  if (!obj.mouseUp.present) obj.mouseUp = extra.mouseUp;
+  obj.children.insert(obj.children.end(), extra.children.begin(), extra.children.end());
+}
+
+// Instance a template. `params` already includes the template's defaults. A states template is wrapped so its <st>
+// elements land in the object's state list; any other template is the body of an object (states, mouse handlers, children).
+bool instantiate(const TemplateDoc& t, const std::map<std::string, std::string>& params, const TemplateMap& templates,
+                 ObjectDoc& out) {
+  const std::string body = substitute(t.inner, params);
+  const std::string wrapped = t.statesOnly ? "<object><states>" + body + "</states></object>" : "<object>" + body + "</object>";
+  assets::Xml xml;
+  if (!xml.parse(wrapped)) return false;
+  readObject(xml.root(), out, templates);
+  return true;
+}
+
+std::map<std::string, std::string> paramsOf(const TemplateDoc& t, const pugi::xml_node& params) {
+  std::map<std::string, std::string> out = t.defaults;
+  for (pugi::xml_attribute at = params.first_attribute(); at; at = at.next_attribute()) out[at.name()] = at.value();
+  return out;
+}
+
+void readStates(const pugi::xml_node& states, ObjectDoc& obj, const TemplateMap& templates) {
+  const char* name = states.attribute("template").value();
+  if (name[0] != '\0') {
+    auto it = templates.find(name);
+    if (it != templates.end()) {
+      ObjectDoc extra;
+      if (instantiate(it->second, paramsOf(it->second, states.child("params")), templates, extra)) obj.states = std::move(extra.states);
+      return;
+    }
+  }
+  for (pugi::xml_node s = states.child("st"); s; s = s.next_sibling("st")) {
     obj.states.emplace_back();
     readState(s, obj.states.back());
   }
+}
+
+void readObject(const pugi::xml_node& n, ObjectDoc& obj, const TemplateMap& templates) {
+  obj.type = n.attribute("type").value();
+  obj.id = n.attribute("id").value();
+  obj.attrs = attrsOf(n, {"type", "id"});
+  readStates(n.child("states"), obj, templates);
   readHandler(n.child("on_mouse_in"), obj.mouseIn);
   readHandler(n.child("on_mouse_out"), obj.mouseOut);
   readHandler(n.child("on_mouse_down"), obj.mouseDown);
   readHandler(n.child("on_mouse_up"), obj.mouseUp);
   for (pugi::xml_node c = n.child("objects").child("object"); c; c = c.next_sibling("object")) {
     obj.children.emplace_back();
-    readObject(c, obj.children.back());
+    readObject(c, obj.children.back(), templates);
+  }
+  const char* name = n.attribute("template").value();
+  if (name[0] == '\0') return;
+  auto it = templates.find(name);
+  if (it == templates.end()) return;
+  ObjectDoc extra;
+  if (instantiate(it->second, paramsOf(it->second, n.child("params")), templates, extra)) mergeTemplate(obj, extra);
+}
+
+void collectTemplates(const pugi::xml_node& n, TemplateMap& out) {
+  for (pugi::xml_node c = n.first_child(); c; c = c.next_sibling()) {
+    if (std::strcmp(c.name(), "template") != 0) {
+      collectTemplates(c, out);
+      continue;
+    }
+    const char* name = c.attribute("name").value();
+    if (name[0] == '\0') continue;
+    TemplateDoc t;
+    bool any = false, onlyStates = true;
+    for (pugi::xml_node k = c.first_child(); k; k = k.next_sibling()) {
+      if (k.type() != pugi::node_element) continue;
+      any = true;
+      if (std::strcmp(k.name(), "st") != 0) onlyStates = false;
+    }
+    t.statesOnly = any && onlyStates;
+    t.inner = nodeInner(c);
+    for (pugi::xml_attribute at = c.first_attribute(); at; at = at.next_attribute())
+      if (std::strcmp(at.name(), "name") != 0) t.defaults[at.name()] = at.value();
+    out[name] = std::move(t);
   }
 }
 
@@ -144,11 +250,13 @@ bool SceneDoc::parse(std::string_view text, SceneDoc& out, std::string& error) {
   }
   out = SceneDoc{};
   out.id = root.attribute("id").value();
+  TemplateMap templates;
+  for (pugi::xml_node t = root.child("templates"); t; t = t.next_sibling("templates")) collectTemplates(t, templates);
   for (pugi::xml_node r = root.child("resources"); r; r = r.next_sibling("resources"))
     out.resources.emplace_back(r.attribute("id").value());
   for (pugi::xml_node o = root.child("objects").child("object"); o; o = o.next_sibling("object")) {
     out.objects.emplace_back();
-    readObject(o, out.objects.back());
+    readObject(o, out.objects.back(), templates);
   }
   return true;
 }

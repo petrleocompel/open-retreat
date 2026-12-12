@@ -3,12 +3,16 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <optional>
+#include <vector>
 
 #include "games/rachel/ui/MainMenuScreen.h"
 #include "games/rachel/ui/SceneScreen.h"
 #include "script/AudioBridge.h"
 #include "script/ScriptContext.h"
+#include "script/ScriptHost.h"
 #include "sdk/Users.h"
+#include "ui/Window.h"
 
 namespace choco::games::rachel {
 
@@ -28,6 +32,21 @@ std::string num(int n) {
 // atoi of the text after the first `skip` characters ("location04" + 9 -> 4); 0 for a shorter string.
 int numberAfter(const std::string& s, std::size_t skip) { return s.size() > skip ? std::atoi(s.c_str() + skip) : 0; }
 
+// "location0Nlevel0M" -> N, M. The map's level dots are named that way (0..4, 0..9).
+bool parseLevelId(const std::string& id, int& location, int& level) {
+  int a = -1, b = -1;
+  if (std::sscanf(id.c_str(), "location0%dlevel0%d", &a, &b) != 2) return false;
+  if (a < 0 || a > 4 || b < 0 || b > 9) return false;
+  location = a;
+  level = b;
+  return true;
+}
+
+void setLabel(script::ScriptContext& ctx, const char* name, const std::string& text) {
+  if (ui::Window* w = ctx.wm.findInTopModal(name))
+    if (w->hasLabel()) w->setLabel(text);
+}
+
 }  // namespace
 
 // The transition table of FUN_004757b0 (docs/re/rachel-menu.md section 3.3), in the original's order.
@@ -40,8 +59,8 @@ GameController::GameController(script::ScriptContext& ctx) : ctx_(ctx) {
       {6, 0xc, 0x10, &G::trophyRoom, 0x477a60}, {3, 0xd, 0x10, &G::trophyRoom, 0x477a60},
       {0xa, 7, 0x11, &G::closeTrophies, 0x477af0}, {0xb, 1, 0x11, &G::closeTrophies, 0x477af0},
       {0xc, 6, 0x11, &G::closeTrophies, 0x477af0}, {0xd, 3, 0x11, &G::closeTrophies, 0x477af0},
-      {8, 6, 0xd, &G::toMap, 0x476690},        {6, 7, 0xb, &G::notYet, 0x476800},
-      {6, 1, 0xa, &G::toMenu, 0x4766f0},       {3, 7, 0xb, &G::notYet, 0x476800},
+      {8, 6, 0xd, &G::toMap, 0x476690},        {6, 7, 0xb, &G::startLevel, 0x476800},
+      {6, 1, 0xa, &G::toMenu, 0x4766f0},       {3, 7, 0xb, &G::startLevel, 0x476800},
       {3, 1, 0xa, &G::toMenu, 0x4766f0},       {7, 6, 4, &G::toMap, 0x4767a0},
       {7, 3, 6, &G::toMap, 0x4767a0},          {7, 3, 7, &G::notYet, 0x47c4a0},
       {3, 3, 7, &G::notYet, 0x47c5d0},         {6, 3, 7, &G::notYet, 0x47c5d0},
@@ -157,16 +176,12 @@ void GameController::endingComic(int, int) {
   replace(comics_, std::move(next));
 }
 
-// 0x476690 (and 0x4767a0, back from a level): the original also reloads the user's game state and refreshes the map's
-// locations first (M5, M4).
+// 0x476690 (and 0x4767a0, back from a level): the original also reloads the user's saved game (M5) before refreshing
+// which locations are open.
 void GameController::toMap(int, int) {
   if (!map_) ctx_.log.write("[rachel] the map screen is made late (the menu's texture load never finished)");
   swapTo(sceneScreen(map_, "CanlMapScreen", "scenes/map_screen/map_screen.sxm"));
-  // Until the map has player progress and newspaper content, leave the map visible and level entry disabled.
-  if (Scene* scene = map_->scene()) {
-    if (auto* paper = scene->find("newspaper")) paper->visible = false;
-    if (auto* button = scene->find("play_button")) scene->setState(*button, "disabled");
-  }
+  refreshMap();
 }
 
 // 0x4766f0: the same menu object; `loading1` stays `normal`.
@@ -187,6 +202,134 @@ void GameController::closeTrophies(int, int to) {
 // 0x477b60.
 void GameController::finalScreen(int, int) {
   swapTo(sceneScreen(final_, "CFinalScreen", "scenes/final_screen/final_screen.sxm"));
+}
+
+// A fresh profile can start Bamboo Island's first level only. Later levels and the other retreats stay locked until a
+// level is finished (M4 writes that progress).
+bool GameController::levelOpen(int location, int level) const { return location == 0 && level == 0; }
+
+LevelGoals GameController::goalsOf(int location, int level) {
+  if (!configRead_) {
+    configRead_ = true;
+    if (std::optional<std::string> text = ctx_.fs.readText("configs/config.xml")) configXml_ = std::move(*text);
+    else ctx_.log.write("[rachel] configs/config.xml is not in the assets");
+  }
+  char loc[32], lvl[32];
+  std::snprintf(loc, sizeof loc, "location0%d", location);
+  std::snprintf(lvl, sizeof lvl, "level0%d", level);
+  return readLevelGoals(configXml_, loc, lvl);
+}
+
+void GameController::refreshMap() {
+  Scene* scene = map_ ? map_->scene() : nullptr;
+  if (!scene) return;
+  if (auto* paper = scene->find("newspaper")) paper->visible = false;
+  if (auto* button = scene->find("play_button")) scene->setState(*button, "disabled");
+  std::string locked;
+  for (int loc = 0; loc < 5; ++loc) {
+    char place[32];
+    std::snprintf(place, sizeof place, "location0%d", loc);
+    if (scene->find(place)) scene->setState(place, loc == 0 ? "current" : "disabled");
+    for (int lvl = 0; lvl < 10; ++lvl) {
+      char id[40];
+      std::snprintf(id, sizeof id, "location0%dlevel0%d", loc, lvl);
+      if (!scene->find(id)) continue;
+      scene->setState(id, levelOpen(loc, lvl) ? "current" : "disabled");
+      if (!levelOpen(loc, lvl) && lvl == 0) locked += std::string(locked.empty() ? "" : " ") + place;
+    }
+  }
+  const LevelGoals bamboo = goalsOf(0, 0);
+  ctx_.log.write("[rachel] map " + (bamboo.place.empty() ? std::string("location00") : bamboo.place) + " open; locked " +
+                 locked);
+}
+
+// OnLevelDown (0x4c8620). The original always posts 0xb when the dot has a parent; locked dots are not hit-testable.
+// The check is here as well, so a dot that is still hit-testable cannot start a level past the open one.
+void GameController::onLevelDown(const std::string& id) {
+  script::soundEvent(ctx_, "stop_music");
+  int loc = 0, lvl = 0;
+  if (!parseLevelId(id, loc, lvl)) {
+    ctx_.log.write("[rachel] OnLevelDown ignored " + id);
+    return;
+  }
+  if (!levelOpen(loc, lvl)) {
+    ctx_.log.write("[rachel] locked " + id);
+    return;
+  }
+  char locId[32], lvlId[32];
+  std::snprintf(locId, sizeof locId, "location0%d", loc);
+  std::snprintf(lvlId, sizeof lvlId, "level0%d", lvl);
+  location_ = locId;
+  level_ = lvlId;
+  const LevelGoals goals = goalsOf(loc, lvl);
+  ctx_.log.write("[rachel] OnLevelDown " + id + (goals.place.empty() ? std::string() : " (" + goals.place + ")"));
+  postEvent(0xb);
+}
+
+// OnContinueButtonDown (0x4c7040): continue at the saved location and level, then the same path as a level dot.
+void GameController::onContinue() {
+  int loc = 0, lvl = 0;
+  if (sdk::UserStore* users = ctx_.users.get()) {
+    loc = std::atoi(users->pref("last_location", "0").c_str());
+    lvl = std::atoi(users->pref("last_level", "0").c_str());
+  }
+  char id[40];
+  std::snprintf(id, sizeof id, "location0%dlevel0%d", loc, lvl);
+  onLevelDown(id);
+}
+
+void GameController::onBuyRetreat() {
+  ctx_.log.write("[rachel] OnBuyRetreatButtunClick (does not start a level)");
+}
+
+// 0x476800. Creates CanlLevelScreen, shows the loading screen, and queues the pre-level dialog. A location intro comic
+// (0x476c30) plays for a later retreat the first time it is opened; Bamboo Island is location 0 and skips that.
+void GameController::startLevel(int, int) {
+  handedOff_ = false;
+  if (!levelScreen_) {
+    levelScreen_ = std::make_unique<SceneScreen>(ctx_, "CanlLevelScreen");
+    ctx_.log.write("[rachel] screen CanlLevelScreen");
+  }
+  swapTo(sceneScreen(loading_, "CanlLoadingScreen", "scenes/loading/loading.sxm"));
+  openPreLevel();
+}
+
+void GameController::openPreLevel() {
+  if (!ctx_.host) return;
+  ctx_.host->runString(
+      "table.insert(gCommandQueue, function() DoModal('scripts/pre_level_dialog.lua') end)");
+}
+
+// InitPreLevelWindow (the dialog calls it after MakeDialog). Titles are pre_level_N_title / level_N_main_text with
+// N = location * 10 + level + 1. The goal sentences are the string table with the config's numbers.
+void GameController::initPreLevelWindow() {
+  const int loc = numberAfter(location_, 9), lvl = numberAfter(level_, 6);
+  const int n = loc * 10 + lvl + 1;
+  const LevelGoals goals = goalsOf(loc, lvl);
+  const auto fill = [&](const std::string& key, const std::string& arg) {
+    return ctx_.strings.sdkLookup(key, arg.empty() ? std::vector<std::string>{} : std::vector<std::string>{arg});
+  };
+  const std::string title = fill("pre_level_" + std::to_string(n) + "_title", "");
+  const std::string body = fill("level_" + std::to_string(n) + "_main_text", "");
+  const std::string clients = fill("pr_level_client_goal", std::to_string(goals.clients));
+  const std::string karma = fill("pr_level_karma_goal", std::to_string(goals.karma));
+  const std::string guruClients = fill("pr_level_client_guru", std::to_string(goals.guruClients));
+  const std::string guruKarma = fill("pr_level_karma_guru", std::to_string(goals.guruKarma));
+  setLabel(ctx_, "level_num", title);
+  setLabel(ctx_, "main_text", body);
+  setLabel(ctx_, "goal_client_text", clients);
+  setLabel(ctx_, "goal_karma_text", karma);
+  setLabel(ctx_, "guru_client_text", guruClients);
+  setLabel(ctx_, "guru_karma_text", guruKarma);
+  ctx_.log.write("[rachel] prelevel " + title + " | " + clients + " | " + karma);
+}
+
+// OnStartLevel (0x477e20) with no argument. The original posts event 4 (back to the map). M3 stops at the handoff:
+// the selected level stays for M4, and a second press does not hand off again.
+void GameController::onStartLevel() {
+  if (handedOff_) return;
+  handedOff_ = true;
+  ctx_.log.write("[rachel] handoff " + location_ + " " + level_);
 }
 
 void GameController::notYet(int, int) {

@@ -139,7 +139,7 @@ void Scene::start(double nowMs) {
 
 void Scene::startObject(SceneObject& obj) {
   const std::string& initial = obj.doc().attrs.get("st");
-  // Static objects often say st="normal" without defining any states. Template expansion is still pending.
+  // Static objects often say st="normal" without defining any states. Templates are expanded while the document is parsed.
   if (!initial.empty() && !obj.state && !obj.doc().states.empty()) setState(obj, initial);
   for (std::size_t i = 0; i < obj.children().size(); ++i) startObject(*obj.children()[i]);
 }
