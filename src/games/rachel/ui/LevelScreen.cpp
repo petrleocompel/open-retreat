@@ -10,6 +10,7 @@
 #include "script/ScriptContext.h"
 #include "script/ScriptHost.h"
 #include "ui/Window.h"
+#include "ui/widgets/Widgets.h"
 
 namespace choco::games::rachel {
 
@@ -111,6 +112,9 @@ bool LevelScreen::open(const std::string& configXml, const std::string& location
   std::snprintf(day, sizeof day, "%.0f", plan_.daySeconds);
   log("[rachel] play " + location + " " + level + " day=" + day + " clients=" + std::to_string(plan_.clients.size()) +
       " stations=" + stations + " scene=" + plan_.scenePath + " gui=" + plan_.guiPath + " zones=" + plan_.zoneFile);
+  log("[rachel] guru thresholds clients=" + std::to_string(plan_.goals.guruClients) +
+      " karma=" + std::to_string(plan_.goals.guruKarma) + " silver=" + std::to_string(plan_.goals.guruSilver) +
+      " gold=" + std::to_string(plan_.goals.guruGold));
   sim_->start();
   refreshHud();
   if (gui_) {
@@ -187,6 +191,7 @@ void LevelScreen::retry() {
   wantDialog_ = false;
   dialogFilled_ = false;
   spriteNoted_ = false;
+  award_ = {};
   sim_->retry();
   refreshHud();
 }
@@ -267,6 +272,25 @@ void LevelScreen::setLiteral(const char* name, const std::string& text) const {
     if (w->hasLabel()) w->setLabel(text);
 }
 
+void LevelScreen::hideInDialog(const char* name) const {
+  if (ui::Window* w = ctx_.wm.findInTopModal(name)) w->setShown(false);
+}
+
+void LevelScreen::setCrown(const char* image) const {
+  ui::Window* w = ctx_.wm.findInTopModal("crown_image");
+  if (!w) return;
+  w->setShown(true);
+  if (auto* bitmap = dynamic_cast<ui::BitmapWindow*>(w)) bitmap->setBitmap(image, 1.0);
+}
+
+std::string LevelScreen::awardLabel(GuruTier tier) const {
+  const char* key = tier == GuruTier::Gold ? "guru_award_name_g" : "guru_award_name_s";
+  const char* fallback = tier == GuruTier::Gold ? "GOLD!" : "SILVER!";
+  if (!ctx_.strings.has(key)) return fallback;
+  const std::string text = ctx_.strings.sdkLookup(key);
+  return text.empty() ? fallback : text;
+}
+
 void LevelScreen::fillDialog() {
   if (dialogFilled_ || !sim_) return;
   const ui::ModalWindow* modal = ctx_.wm.topModal();
@@ -279,21 +303,33 @@ void LevelScreen::fillDialog() {
   setNumber("earned_karma_text", sim_->karma());
   setNumber("need_karma_text", plan_.goals.karma);
   // These labels are string keys the result script does not resolve. A missing key draws as "#####", which the
-  // menu check treats as a failure, so the slice writes the stand-in text itself. Guru awards are not scored.
+  // menu check treats as a failure, so the slice writes the stand-in text itself.
   setLiteral("client_to_nirvana", "Clients to Nirvana");
   setLiteral("nirvana_bonus_text", "0");
   setLiteral("guru_clients", "Guru clients");
   setLiteral("guru_manna", "Guru karma");
-  setLiteral("guru_award_name", "");
-  setLiteral("guru_award_count", "");
-  const bool guru = sim_->nirvana() >= plan_.goals.guruClients && sim_->karma() >= plan_.goals.guruKarma;
-  if (!guru)
-    for (const char* name : {"check_1", "check_2", "crown_image"})
-      if (ui::Window* w = ctx_.wm.findInTopModal(name)) w->setShown(false);
+  // help5_text_4: the client guru threshold is the silver crown (<silver>), and both thresholds are the gold crown
+  // (<gold>). The dialog's own placeholders are "Gold!" and "+75"; a miss must clear them. check_1 sits on the client
+  // row and check_2 on the karma row.
+  award_ = scoreGuruAward(sim_->nirvana(), sim_->karma(), plan_.goals);
+  std::string shown = "none";
+  if (award_.tier == GuruTier::None) {
+    setLiteral("guru_award_name", "");
+    setLiteral("guru_award_count", "");
+    for (const char* name : {"check_1", "check_2", "crown_image"}) hideInDialog(name);
+  } else {
+    award_.name = awardLabel(award_.tier);
+    const std::string count = "+" + std::to_string(award_.count);
+    setLiteral("guru_award_name", award_.name);
+    setLiteral("guru_award_count", count);
+    shown = award_.name + " " + count;
+    if (award_.tier == GuruTier::Silver) hideInDialog("check_2");
+    setCrown(award_.tier == GuruTier::Gold ? "backgrounds/pre_and_post/rs_gold"
+                                           : "backgrounds/pre_and_post/rs_silver");
+  }
   dialogFilled_ = true;
-  char buf[64];
-  std::snprintf(buf, sizeof buf, "[rachel] result filled karma=%d nirvana=%d", sim_->karma(), sim_->nirvana());
-  log(buf);
+  log("[rachel] result filled karma=" + std::to_string(sim_->karma()) + " nirvana=" + std::to_string(sim_->nirvana()) +
+      " guru=" + shown);
 }
 
 }  // namespace choco::games::rachel

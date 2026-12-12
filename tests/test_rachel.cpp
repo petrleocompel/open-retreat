@@ -46,7 +46,7 @@ TEST_CASE("rachel module: registered, detected from settings.xml, refuses a tree
   const games::rachel::LevelGoals bamboo = games::rachel::readLevelGoals(
       "<game><location id=\"location00\" type=\"Bamboo Island\"><levels><level id=\"level00\">"
       "<goals><client_nirvana value=\"3\"/><karma value=\"350\"/></goals>"
-      "<guru><client_nirvana value=\"4\"/><manna value=\"500\"/></guru></level></levels></location>"
+      "<guru><client_nirvana value=\"4\"/><manna value=\"500\"/><silver value=\"50\"/><gold value=\"75\"/></guru></level></levels></location>"
       "<location id=\"location01\" type=\"Other\"><levels><level id=\"level00\">"
       "<goals><client_nirvana value=\"9\"/><karma value=\"1\"/></goals></level></levels></location></game>",
       "location00", "level00");
@@ -56,6 +56,19 @@ TEST_CASE("rachel module: registered, detected from settings.xml, refuses a tree
   CHECK(bamboo.karma == 350);
   CHECK(bamboo.guruClients == 4);
   CHECK(bamboo.guruKarma == 500);
+  CHECK(bamboo.guruSilver == 50);
+  CHECK(bamboo.guruGold == 75);
+  const games::rachel::GuruAward miss = games::rachel::scoreGuruAward(3, 420, bamboo);
+  CHECK(miss.tier == games::rachel::GuruTier::None);
+  CHECK(miss.count == 0);
+  const games::rachel::GuruAward silver = games::rachel::scoreGuruAward(4, 420, bamboo);
+  CHECK(silver.tier == games::rachel::GuruTier::Silver);
+  CHECK(silver.count == 50);
+  const games::rachel::GuruAward gold = games::rachel::scoreGuruAward(4, 500, bamboo);
+  CHECK(gold.tier == games::rachel::GuruTier::Gold);
+  CHECK(gold.count == 75);
+  CHECK(games::rachel::scoreGuruAward(4, 499, bamboo).tier == games::rachel::GuruTier::Silver);
+  CHECK(games::rachel::scoreGuruAward(3, 900, bamboo).tier == games::rachel::GuruTier::None);
 
   games::rachel::SceneDoc doc;
   std::string error;

@@ -56,7 +56,8 @@ class GameController {
   // OnStartLevel: the pre-level dialog's start button. Hands the selection off once and starts the spa.
   void onStartLevel();
   // The result dialogs: retry resets the spa; Win and OnExit return to the map, which stops the clock.
-  // Win writes the level flag, the offline hiscore and leaves Continue on this level.
+  // Win writes the level flag, the offline hiscore and leaves Continue on this level. A guru crown also lands in
+  // the user's prefs (`guru_<location><level>` and `guru_awards`) and in the hiscore row's info field.
   void onRetry();
   void onWin();
   void onExitLevel();
@@ -100,6 +101,9 @@ class GameController {
   // last_location / last_level / endornot / <location>_is_played, under the current user's prefs.
   void saveContinue();
   bool putPref(const std::string& key, const std::string& value);
+  // `text` is the dialog label plus the payout ("GOLD! +75"). Logged again the next time the menu is built.
+  void saveGuru(const std::string& flag, const std::string& text);
+  void noteSavedGuru();
   // configs/config.xml, read once. Goals of location0N / level0M.
   LevelGoals goalsOf(int location, int level);
 

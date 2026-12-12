@@ -48,6 +48,27 @@ void setLabel(script::ScriptContext& ctx, const char* name, const std::string& t
     if (w->hasLabel()) w->setLabel(text);
 }
 
+// guru_awards is "; "-separated "location0Nlevel0M GOLD! +75" entries. Replacing one flag keeps the others.
+std::string mergeGuruList(const std::string& all, const std::string& flag, const std::string& text) {
+  const std::string entry = flag + " " + text;
+  std::string next;
+  std::size_t i = 0;
+  while (i < all.size()) {
+    const std::size_t j = all.find("; ", i);
+    const std::string part = all.substr(i, j == std::string::npos ? std::string::npos : j - i);
+    const bool same = part.size() >= flag.size() && part.compare(0, flag.size(), flag) == 0 &&
+                      (part.size() == flag.size() || part[flag.size()] == ' ');
+    if (!part.empty() && !same) {
+      if (!next.empty()) next += "; ";
+      next += part;
+    }
+    if (j == std::string::npos) break;
+    i = j + 2;
+  }
+  if (!next.empty()) next += "; ";
+  return next + entry;
+}
+
 }  // namespace
 
 // The transition table of FUN_004757b0 (docs/re/rachel-menu.md section 3.3), in the original's order.
@@ -115,6 +136,7 @@ void GameController::buildMenu() {
   menu_->build();
   ctx_.log.write("[rachel] fsm 0 -> 1 (main menu built)");
   state_ = 1;
+  noteSavedGuru();
   swapTo(menu_.get());
 }
 
@@ -240,6 +262,27 @@ void GameController::saveContinue() {
     if (users->pref("endornot").empty()) putPref("endornot", "0");
   if (!location_.empty()) putPref(location_ + "_is_played", "1");
   ctx_.log.write("[rachel] save last_location=" + std::string(a) + " last_level=" + std::string(b));
+}
+
+void GameController::saveGuru(const std::string& flag, const std::string& text) {
+  putPref("guru_" + flag, text);
+  const std::string previous = ctx_.users ? ctx_.users->pref("guru_awards") : std::string();
+  putPref("guru_awards", mergeGuruList(previous, flag, text));
+  ctx_.log.write("[rachel] guru award " + flag + " " + text);
+}
+
+void GameController::noteSavedGuru() {
+  sdk::UserStore* users = ctx_.users.get();
+  if (!users || users->current() < 0) return;
+  const std::string all = users->pref("guru_awards");
+  std::size_t i = 0;
+  while (i < all.size()) {
+    const std::size_t j = all.find("; ", i);
+    const std::string part = all.substr(i, j == std::string::npos ? std::string::npos : j - i);
+    if (!part.empty()) ctx_.log.write("[rachel] guru award " + part);
+    if (j == std::string::npos) break;
+    i = j + 2;
+  }
 }
 
 bool GameController::levelDone(int location, int level) const {
@@ -433,7 +476,12 @@ void GameController::onWin() {
   const std::string flag = location_ + level_;
   putPref(flag, "1");
   putPref("last_score", std::to_string(karma));
-  if (sdk::UserStore* users = ctx_.users.get()) users->logScore(static_cast<double>(karma), flag, "");
+  std::string crown;
+  if (spa_ && spa_->guruAward().tier != GuruTier::None) {
+    crown = spa_->guruAward().name + " +" + std::to_string(spa_->guruAward().count);
+    saveGuru(flag, crown);
+  }
+  if (sdk::UserStore* users = ctx_.users.get()) users->logScore(static_cast<double>(karma), flag, crown);
   ctx_.log.write("[rachel] hiscore offline " + std::to_string(karma) + " " + flag);
   ctx_.log.write("[rachel] saved " + flag);
   postEvent(4);

@@ -30,6 +30,8 @@ LevelGoals readLevelGoals(std::string_view xml, std::string_view locationId, std
       out.karma = valueOf(goals, "karma");
       out.guruClients = valueOf(guru, "client_nirvana");
       out.guruKarma = valueOf(guru, "manna");
+      out.guruSilver = valueOf(guru, "silver");
+      out.guruGold = valueOf(guru, "gold");
       out.found = true;
       return true;
     }
@@ -42,6 +44,20 @@ LevelGoals readLevelGoals(std::string_view xml, std::string_view locationId, std
     return false;
   };
   walk(walk, doc.root());
+  return out;
+}
+
+GuruAward scoreGuruAward(int nirvana, int karma, const LevelGoals& goals) {
+  GuruAward out;
+  const bool clients = goals.guruClients > 0 && nirvana >= goals.guruClients;
+  const bool manna = goals.guruKarma > 0 && karma >= goals.guruKarma;
+  if (clients && manna) {
+    out.tier = GuruTier::Gold;
+    out.count = goals.guruGold;
+  } else if (clients) {
+    out.tier = GuruTier::Silver;
+    out.count = goals.guruSilver;
+  }
   return out;
 }
 

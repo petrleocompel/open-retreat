@@ -23,6 +23,8 @@ class LevelScreen : public SceneScreen {
   void stop();
   std::string summary() const;
   int karma() const;
+  // The crown fillDialog scored for the open result dialog. None until that dialog is filled, and none again after retry.
+  const GuruAward& guruAward() const { return award_; }
 
   void update(double nowMs) override;
   void draw(gfx::Renderer& r, gfx::PointF origin, float alpha) const override;
@@ -39,6 +41,9 @@ class LevelScreen : public SceneScreen {
   void fillDialog();
   void setNumber(const char* name, int value) const;
   void setLiteral(const char* name, const std::string& text) const;
+  void hideInDialog(const char* name) const;
+  void setCrown(const char* image) const;
+  std::string awardLabel(GuruTier tier) const;
 
   std::unique_ptr<SpaSim> sim_;
   SpaLevelPlan plan_;
@@ -49,6 +54,7 @@ class LevelScreen : public SceneScreen {
   bool dialogFilled_ = false;
   bool spriteNoted_ = false;
   std::string dialogScript_;
+  GuruAward award_;
 };
 
 }  // namespace choco::games::rachel
