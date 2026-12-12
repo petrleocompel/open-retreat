@@ -77,6 +77,11 @@ void Scene::build(const ObjectDoc& doc, SceneObject* parent, std::vector<std::un
     obj->textFlags = textFlagsFromTal("cc");
   }
   applyLook(*obj, doc.attrs);
+  // Retail scenes often omit ht on buttons that still have on_mouse_*; those must take the click.
+  // An explicit ht="0" (stations, captions) stays untouchable so SpaSim / parents keep the hit.
+  if (!doc.attrs.has("ht") &&
+      (doc.mouseIn.present || doc.mouseOut.present || doc.mouseDown.present || doc.mouseUp.present))
+    obj->hitTest = true;
   SceneObject& ref = *obj;
   into.push_back(std::move(obj));
   for (const ObjectDoc& c : doc.children) build(c, &ref, ref.children());

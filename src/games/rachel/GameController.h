@@ -67,6 +67,11 @@ class GameController {
   // Scene natives: OnGongDown sends Ready clients; DownClosedTimer finishes after minimum goals.
   void onGongDown();
   void onDownClosedTimer();
+  // BUILD tab: select a station type or platform, then click a scene cell.
+  void onClickBuildTab();
+  void onStationButtonDown(const std::string& type);
+  void onDownPlatformButton();
+  void onUpPlatformButton();
   std::string levelSummary() const;
   // InitPreLevelWindow: fills the open pre-level dialog from the selected level.
   void initPreLevelWindow();

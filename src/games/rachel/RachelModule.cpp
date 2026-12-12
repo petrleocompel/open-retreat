@@ -113,6 +113,22 @@ void downClosedTimer(ScriptContext& ctx) {
   if (auto* game = controller(ctx)) game->onDownClosedTimer();
 }
 
+void clickBuildTab(ScriptContext& ctx) {
+  if (auto* game = controller(ctx)) game->onClickBuildTab();
+}
+
+void stationButtonDown(ScriptContext& ctx, std::string type) {
+  if (auto* game = controller(ctx)) game->onStationButtonDown(type);
+}
+
+void downPlatformButton(ScriptContext& ctx, std::string) {
+  if (auto* game = controller(ctx)) game->onDownPlatformButton();
+}
+
+void upPlatformButton(ScriptContext& ctx, std::string) {
+  if (auto* game = controller(ctx)) game->onUpPlatformButton();
+}
+
 void winLevel(ScriptContext& ctx) {
   if (auto* game = controller(ctx)) game->onWin();
 }
@@ -357,6 +373,10 @@ class RachelModule : public script::GameModule {
     script::bind<retryLevel>(L, ctx, "OnRetry");
     script::bind<gongDown>(L, ctx, "OnGongDown");
     script::bind<downClosedTimer>(L, ctx, "DownClosedTimer");
+    script::bind<clickBuildTab>(L, ctx, "OnClickBildTab");
+    script::bind<stationButtonDown>(L, ctx, "OnStationButtonDown");
+    script::bind<downPlatformButton>(L, ctx, "OnDownPlatformButton");
+    script::bind<upPlatformButton>(L, ctx, "OnUpPlatformButton");
     script::bind<winLevel>(L, ctx, "Win");
     script::bind<exitLevel>(L, ctx, "OnExit");
     script::bind<leaveToMap>(L, ctx, "OnExitToMap");
@@ -372,9 +392,54 @@ class RachelModule : public script::GameModule {
     script::bind<setSelectedItem>(L, ctx, "SetSelectedItem");
     script::bind<setStateToScene>(L, ctx, "SetStateToScene");
     script::bind<saveVolumes>(L, ctx, "SaveVolumes");
-    for (const char* name : {"OnLevelMouseIn", "OnLevelMouseOut", "OnInfoMouseIn", "OnInfoMouseOut", "OnInfoPlayButtonDown",
-                             "ShowLevelInfo", "LocationExpanded", "LocationCollapsed", "EndLevelAnimStageCompleted",
-                             "OpenStartBuildings"})
+    for (const char* name :
+         {"OnLevelMouseIn",
+          "OnLevelMouseOut",
+          "OnInfoMouseIn",
+          "OnInfoMouseOut",
+          "OnInfoPlayButtonDown",
+          "ShowLevelInfo",
+          "LocationExpanded",
+          "LocationCollapsed",
+          "EndLevelAnimStageCompleted",
+          "OpenStartBuildings",
+          "OnClickHireTab",
+          "OnClickImproveTab",
+          "OnHireWorkmanDown",
+          "OnHireAssistantDown",
+          "OnBuildButtonDown",
+          "OnBuyStationSoothers",
+          "OnBuyPowerButton",
+          "OnBuyWaterButton",
+          "OnCleanButtonDown",
+          "OnFixButtonDown",
+          "OnPlaceButtonDown",
+          "OnFurnitureChair",
+          "OnFurnitureTable",
+          "OnUpgrade",
+          "OnUpgradeHide",
+          "OnUpgradeShow",
+          "OnStationWindowAppear",
+          "OnStationWindowDiappear",
+          "OnStationWindowShow",
+          "OnStationNormal",
+          "OnStationClick",
+          "OnStartTabsMoveTop",
+          "OnStartTabsMoveDown",
+          "OnScrollLeft",
+          "OnScrollRight",
+          "OnDrinkDown",
+          "OnGoalStarComplete",
+          "OnTextEffectCompleted",
+          "OnCompliteBonusEffect",
+          "OnCloseFireMessage",
+          "OnShowFireMessage",
+          "OnInterMessageButtonDown",
+          "OnPlatformBuilded",
+          "OnStationCompleted",
+          "OnStationPlaceCompleted",
+          "OnSubTaskComplited",
+          "OnTaskComplited"})
       script::bind<ignore>(L, ctx, name);
   }
 

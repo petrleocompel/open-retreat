@@ -160,24 +160,28 @@ struct StationTune {
   int clientTime = 10;
   int intake = 0;
   int sootersCost = 0;
+  int buildCost = 0;
+  int buildTime = 0;
 };
 
 // Start stations stay on their config cells. Anything a client names, and the best-paying station of each family a
-// client names, goes on the next free platform (0..6). Bamboo Island level 1 names only its start stations.
+// client names, goes on the next free platform. Used only when build_station_quote is all zero (Bamboo): later
+// retreats build through the BUILD tab instead.
 void placeCampaignStations(SpaLevelPlan& out, const std::map<std::string, StationTune>& timing) {
   if (!out.found) return;
   std::set<std::string> placed;
-  bool used[7] = {};
+  constexpr int kCells = 16;
+  bool used[kCells] = {};
   for (const SpaStation& s : out.stations) {
     placed.insert(s.type);
-    if (s.cell >= 0 && s.cell < 7) used[s.cell] = true;
+    if (s.cell >= 0 && s.cell < kCells) used[s.cell] = true;
   }
   const auto add = [&](const std::string& type) {
     if (type.empty() || placed.count(type)) return;
     const auto it = timing.find(type);
     if (it == timing.end()) return;
     int cell = -1;
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < kCells; ++i) {
       if (used[i]) continue;
       cell = i;
       used[i] = true;
@@ -190,6 +194,8 @@ void placeCampaignStations(SpaLevelPlan& out, const std::map<std::string, Statio
     s.clientTime = it->second.clientTime;
     s.intakeManna = it->second.intake;
     s.sootersCost = it->second.sootersCost;
+    s.buildCost = it->second.buildCost;
+    s.buildTime = it->second.buildTime;
     out.stations.push_back(std::move(s));
     placed.insert(type);
   };
@@ -250,6 +256,10 @@ SpaLevelPlan readSpaLevel(std::string_view xml, std::string_view locationId, std
   int drinkBonus0 = 0;
   std::map<std::string, StationTune> timing;
   const auto readGlobals = [&](const pugi::xml_node& globals) {
+    if (const pugi::xml_node platform = childNamed(globals, "platform")) {
+      out.platformBuildTime = attrInt(platform, "build_time", out.platformBuildTime);
+      out.platformBuildCost = attrInt(platform, "build_cost", out.platformBuildCost);
+    }
     const pugi::xml_node music = childNamed(globals, "music");
     if (music) {
       if (!music.attribute("music_range_1").empty()) out.musicRange1 = music.attribute("music_range_1").as_int(out.musicRange1);
@@ -325,12 +335,32 @@ SpaLevelPlan readSpaLevel(std::string_view xml, std::string_view locationId, std
       tune.clientTime = attrInt(station, "client_time", 10);
       tune.intake = attrInt(station, "intake_manna", 0);
       tune.sootersCost = attrInt(station, "sooters_cost", 0);
+      tune.buildCost = attrInt(station, "build_cost", 0);
+      tune.buildTime = attrInt(station, "build_time", 0);
       timing[id] = tune;
+      SpaStationKind kind;
+      kind.id = id;
+      kind.clientTime = tune.clientTime;
+      kind.intakeManna = tune.intake;
+      kind.sootersCost = tune.sootersCost;
+      kind.buildCost = tune.buildCost;
+      kind.buildTime = tune.buildTime;
+      out.catalog.push_back(std::move(kind));
     }
   };
   const auto readLocation = [&](const pugi::xml_node& loc) {
     if (loc.attribute("id").value() != locationId) return;
     out.zoneFile = loc.child("zones").attribute("file").value();
+    if (const pugi::xml_node quote = childNamed(loc, "build_station_quote")) {
+      out.quoteEnergy = attrInt(quote, "energy", out.quoteEnergy);
+      out.quoteRelax = attrInt(quote, "relax", out.quoteRelax);
+      out.quoteBeauty = attrInt(quote, "beauty", out.quoteBeauty);
+    }
+    if (const pugi::xml_node plats = childNamed(loc, "start_platforms")) {
+      out.startPlatforms.clear();
+      for (double cell : parseNumbers(plats.attribute("cells").value()))
+        if (cell >= 0) out.startPlatforms.push_back(static_cast<int>(cell));
+    }
     if (const pugi::xml_node manna = loc.child("manna")) out.purse = attrInt(manna, "value", out.purse);
     if (const pugi::xml_node crew = childNamed(loc, "workmans")) {
       out.workerStart = attrInt(crew, "start_count", out.workerStart);
@@ -350,12 +380,18 @@ SpaLevelPlan readSpaLevel(std::string_view xml, std::string_view locationId, std
         s.clientTime = it->second.clientTime;
         s.intakeManna = it->second.intake;
         s.sootersCost = it->second.sootersCost;
+        s.buildCost = it->second.buildCost;
+        s.buildTime = it->second.buildTime;
       }
       if (!s.type.empty()) out.stations.push_back(std::move(s));
     }
     for (pugi::xml_node level = loc.child("levels").child("level"); level; level = level.next_sibling("level")) {
       if (level.attribute("id").value() != levelId) continue;
       out.daySeconds = level.child("day_time").attribute("value").as_double(0);
+      if (const pugi::xml_node blocks = childNamed(level, "blocks_interface")) {
+        if (const pugi::xml_node plats = childNamed(blocks, "platforms"))
+          out.platformBuildBudget = attrInt(plats, "count", out.platformBuildBudget);
+      }
       if (const pugi::xml_node crew = childNamed(level, "workman")) {
         if (!crew.attribute("max_count").empty()) out.workerMax = attrInt(crew, "max_count", out.workerMax);
         out.workerAllow = attrInt(crew, "allow_employ", 0) != 0;
@@ -409,7 +445,8 @@ SpaLevelPlan readSpaLevel(std::string_view xml, std::string_view locationId, std
     for (pugi::xml_node c = n.first_child(); c; c = c.next_sibling()) self(self, c);
   };
   walk(walk, doc.root());
-  placeCampaignStations(out, timing);
+  out.autoPlaceStations = out.quoteEnergy == 0 && out.quoteRelax == 0 && out.quoteBeauty == 0;
+  if (out.autoPlaceStations) placeCampaignStations(out, timing);
   return out;
 }
 
@@ -497,11 +534,293 @@ std::vector<NirvanaSeat> readNirvanaRoom(std::string_view xml) {
   return out;
 }
 
-SpaSim::SpaSim(SpaLevelPlan plan, std::function<void(const std::string&)> log, std::function<void(const std::string&)> cue)
-    : plan_(std::move(plan)), log_(std::move(log)), cue_(std::move(cue)), runs_(plan_.clients.size()),
-      occupant_(plan_.stations.size(), -1), purse_(plan_.purse), soothers_(plan_.stations.size(), 0) {
+SpaSim::SpaSim(SpaLevelPlan plan, std::function<void(const std::string&)> log, std::function<void(const std::string&)> cue,
+               std::function<void(const SpaStation&)> onStationReady,
+               std::function<void(int cell, float x, float y)> onPlatformReady)
+    : plan_(std::move(plan)), log_(std::move(log)), cue_(std::move(cue)), onStationReady_(std::move(onStationReady)),
+      onPlatformReady_(std::move(onPlatformReady)), runs_(plan_.clients.size()), occupant_(plan_.stations.size(), -1),
+      purse_(plan_.purse), soothers_(plan_.stations.size(), 0), startStationCount_(plan_.stations.size()) {
   armPatience();
   armMeters();
+  resetConstruction();
+}
+
+char SpaSim::familyOf(const std::string& type) {
+  if (type.empty()) return '?';
+  const char c = static_cast<char>(std::toupper(static_cast<unsigned char>(type[0])));
+  if (c == 'E' || c == 'R' || c == 'B') return c;
+  return '?';
+}
+
+int SpaSim::familyQuote(char family) const {
+  switch (family) {
+    case 'E': return plan_.quoteEnergy;
+    case 'R': return plan_.quoteRelax;
+    case 'B': return plan_.quoteBeauty;
+    default: return 0;
+  }
+}
+
+int SpaSim::familyBuilt(char family) const {
+  int n = 0;
+  for (std::size_t i = startStationCount_; i < plan_.stations.size(); ++i) {
+    if (familyOf(plan_.stations[i].type) == family) ++n;
+  }
+  for (const BuildJob& job : builds_) {
+    if (job.kind == BuildJob::Kind::Station && familyOf(job.type) == family) ++n;
+  }
+  return n;
+}
+
+const SpaStationKind* SpaSim::findKind(const std::string& type) const {
+  for (const SpaStationKind& k : plan_.catalog)
+    if (k.id == type) return &k;
+  return nullptr;
+}
+
+bool SpaSim::cellHasStation(int cell) const {
+  for (const SpaStation& s : plan_.stations)
+    if (s.cell == cell) return true;
+  for (const BuildJob& job : builds_)
+    if (job.kind == BuildJob::Kind::Station && job.cell == cell) return true;
+  return false;
+}
+
+void SpaSim::resetConstruction() {
+  pendingStation_.clear();
+  pendingPlatform_ = false;
+  builds_.clear();
+  platformsBuilt_ = 0;
+  if (plan_.stations.size() > startStationCount_) {
+    plan_.stations.resize(startStationCount_);
+    occupant_.assign(plan_.stations.size(), -1);
+    soothers_.assign(plan_.stations.size(), 0);
+  }
+  platformReady_ = platformStartReady_;
+  for (SpaStation& s : plan_.stations) s.ready = true;
+}
+
+void SpaSim::registerPlatformCell(int cell, float x, float y) {
+  if (cell < 0) return;
+  const std::size_t n = static_cast<std::size_t>(cell) + 1;
+  if (platformKnown_.size() < n) {
+    platformKnown_.resize(n, 0);
+    platformPos_.resize(n);
+    platformReady_.resize(n, 0);
+    platformStartReady_.resize(n, 0);
+  }
+  platformKnown_[static_cast<std::size_t>(cell)] = 1;
+  platformPos_[static_cast<std::size_t>(cell)] = {x, y};
+  bool ready = false;
+  for (int start : plan_.startPlatforms)
+    if (start == cell) ready = true;
+  for (const SpaStation& s : plan_.stations)
+    if (s.cell == cell) ready = true;
+  platformReady_[static_cast<std::size_t>(cell)] = ready ? 1 : 0;
+  platformStartReady_[static_cast<std::size_t>(cell)] = platformReady_[static_cast<std::size_t>(cell)];
+}
+
+void SpaSim::selectBuildStation(const std::string& type) {
+  pendingPlatform_ = false;
+  if (!playing_) {
+    note("[rachel] build refused not playing " + type);
+    return;
+  }
+  const SpaStationKind* kind = findKind(type);
+  if (!kind) {
+    note("[rachel] build refused unknown " + type);
+    return;
+  }
+  for (const SpaStation& s : plan_.stations) {
+    if (s.type == type) {
+      note("[rachel] build refused sold_out " + type);
+      return;
+    }
+  }
+  for (const BuildJob& job : builds_) {
+    if (job.kind == BuildJob::Kind::Station && job.type == type) {
+      note("[rachel] build refused sold_out " + type);
+      return;
+    }
+  }
+  const char family = familyOf(type);
+  const int quote = familyQuote(family);
+  if (quote <= 0 || familyBuilt(family) >= quote) {
+    note("[rachel] build refused locked " + type + " quote=" + std::to_string(quote));
+    return;
+  }
+  pendingStation_ = type;
+  note("[rachel] OnStationButtonDown " + type + " cost=" + std::to_string(kind->buildCost) +
+       " time=" + std::to_string(kind->buildTime));
+}
+
+void SpaSim::selectBuildPlatform() {
+  pendingStation_.clear();
+  if (!playing_) {
+    note("[rachel] build platform refused not playing");
+    return;
+  }
+  if (plan_.platformBuildBudget <= 0 || platformsBuilt_ >= plan_.platformBuildBudget) {
+    note("[rachel] build platform refused locked budget=" + std::to_string(plan_.platformBuildBudget));
+    return;
+  }
+  pendingPlatform_ = true;
+  note("[rachel] OnDownPlatformButton cost=" + std::to_string(plan_.platformBuildCost) +
+       " time=" + std::to_string(plan_.platformBuildTime));
+}
+
+void SpaSim::cancelBuildSelection() {
+  pendingStation_.clear();
+  pendingPlatform_ = false;
+  note("[rachel] OnUpPlatformButton");
+}
+
+bool SpaSim::nearPlatformCell(float x, float y, int& cell) const {
+  cell = -1;
+  float best = 40.f * 40.f;
+  for (std::size_t i = 0; i < platformKnown_.size(); ++i) {
+    if (!platformKnown_[i]) continue;
+    const float dx = x - platformPos_[i].x, dy = y - platformPos_[i].y;
+    const float d2 = dx * dx + dy * dy;
+    if (d2 <= best) {
+      best = d2;
+      cell = static_cast<int>(i);
+    }
+  }
+  return cell >= 0;
+}
+
+bool SpaSim::pressBuild(float x, float y) {
+  if (!pendingPlatform_ && pendingStation_.empty()) return false;
+  int cell = -1;
+  if (!nearPlatformCell(x, y, cell)) return false;
+  const float px = platformPos_[static_cast<std::size_t>(cell)].x;
+  const float py = platformPos_[static_cast<std::size_t>(cell)].y;
+  if (pendingPlatform_) {
+    if (platformReady_[static_cast<std::size_t>(cell)]) {
+      note("[rachel] build platform refused occupied cell=" + std::to_string(cell));
+      return true;
+    }
+    for (const BuildJob& job : builds_) {
+      if (job.kind == BuildJob::Kind::Platform && job.cell == cell) {
+        note("[rachel] build platform refused occupied cell=" + std::to_string(cell));
+        return true;
+      }
+    }
+    if (platformsBuilt_ >= plan_.platformBuildBudget) {
+      note("[rachel] build platform refused locked budget=" + std::to_string(plan_.platformBuildBudget));
+      pendingPlatform_ = false;
+      return true;
+    }
+    if (purse_ < plan_.platformBuildCost) {
+      note("[rachel] build platform refused funds cost=" + std::to_string(plan_.platformBuildCost) +
+           " purse=" + std::to_string(purse_));
+      return true;
+    }
+    purse_ -= plan_.platformBuildCost;
+    ++platformsBuilt_;
+    BuildJob job;
+    job.kind = BuildJob::Kind::Platform;
+    job.cell = cell;
+    job.left = plan_.platformBuildTime;
+    job.x = px;
+    job.y = py;
+    job.cost = plan_.platformBuildCost;
+    builds_.push_back(job);
+    pendingPlatform_ = false;
+    char buf[192];
+    std::snprintf(buf, sizeof buf,
+                  "[rachel] build platform cell=%d cost=%d purse=%d time=%d building=task_build_platform", cell,
+                  job.cost, purse_, plan_.platformBuildTime);
+    note(buf);
+    return true;
+  }
+  const SpaStationKind* kind = findKind(pendingStation_);
+  if (!kind) {
+    pendingStation_.clear();
+    return true;
+  }
+  if (!platformReady_[static_cast<std::size_t>(cell)]) {
+    note("[rachel] build refused no_platform cell=" + std::to_string(cell) + " " + pendingStation_);
+    return true;
+  }
+  if (cellHasStation(cell)) {
+    note("[rachel] build refused occupied cell=" + std::to_string(cell) + " " + pendingStation_);
+    return true;
+  }
+  const char family = familyOf(pendingStation_);
+  const int quote = familyQuote(family);
+  if (quote <= 0 || familyBuilt(family) >= quote) {
+    note("[rachel] build refused locked " + pendingStation_ + " quote=" + std::to_string(quote));
+    pendingStation_.clear();
+    return true;
+  }
+  if (purse_ < kind->buildCost) {
+    note("[rachel] build refused funds cost=" + std::to_string(kind->buildCost) + " purse=" + std::to_string(purse_));
+    return true;
+  }
+  purse_ -= kind->buildCost;
+  SpaStation s;
+  s.type = pendingStation_;
+  s.cell = cell;
+  s.clientTime = kind->clientTime;
+  s.intakeManna = kind->intakeManna;
+  s.sootersCost = kind->sootersCost;
+  s.buildCost = kind->buildCost;
+  s.buildTime = kind->buildTime;
+  s.x = px;
+  s.y = py;
+  s.placed = true;
+  s.ready = false;
+  plan_.stations.push_back(s);
+  occupant_.push_back(-1);
+  soothers_.push_back(0);
+  BuildJob job;
+  job.kind = BuildJob::Kind::Station;
+  job.type = pendingStation_;
+  job.cell = cell;
+  job.left = kind->buildTime;
+  job.x = px;
+  job.y = py;
+  job.cost = kind->buildCost;
+  builds_.push_back(job);
+  char buf[220];
+  std::snprintf(buf, sizeof buf,
+                "[rachel] build station %s cell=%d cost=%d purse=%d time=%d building=task_build_station",
+                pendingStation_.c_str(), cell, kind->buildCost, purse_, kind->buildTime);
+  note(buf);
+  pendingStation_.clear();
+  return true;
+}
+
+void SpaSim::tickBuilds(double dt) {
+  if (builds_.empty()) return;
+  std::vector<BuildJob> rest;
+  for (BuildJob& job : builds_) {
+    job.left -= dt;
+    if (job.left > 0.001) {
+      rest.push_back(job);
+      continue;
+    }
+    if (job.kind == BuildJob::Kind::Platform) {
+      if (job.cell >= 0 && static_cast<std::size_t>(job.cell) < platformReady_.size())
+        platformReady_[static_cast<std::size_t>(job.cell)] = 1;
+      note("[rachel] build complete platform cell=" + std::to_string(job.cell) + " OnPlatformBuilded");
+      if (onPlatformReady_) onPlatformReady_(job.cell, job.x, job.y);
+      continue;
+    }
+    for (SpaStation& s : plan_.stations) {
+      if (s.type != job.type || s.cell != job.cell) continue;
+      s.ready = true;
+      s.placed = true;
+      s.x = job.x;
+      s.y = job.y;
+      note("[rachel] build complete station " + s.type + " cell=" + std::to_string(s.cell) + " OnStationCompleted");
+      if (onStationReady_) onStationReady_(s);
+      break;
+    }
+  }
+  builds_ = std::move(rest);
 }
 
 void SpaSim::armPatience() {
@@ -671,6 +990,15 @@ void SpaSim::start() {
                   plan_.assistantStart, plan_.assistantMax, plan_.assistantAllow ? 1 : 0, purse_);
     note(buf);
   }
+  {
+    char buf[240];
+    std::snprintf(buf, sizeof buf,
+                  "[rachel] build quote energy=%d relax=%d beauty=%d platform_cost=%d platform_time=%d "
+                  "platform_budget=%d auto=%d purse=%d",
+                  plan_.quoteEnergy, plan_.quoteRelax, plan_.quoteBeauty, plan_.platformBuildCost,
+                  plan_.platformBuildTime, plan_.platformBuildBudget, plan_.autoPlaceStations ? 1 : 0, purse_);
+    note(buf);
+  }
   for (const SpaStation& s : plan_.stations) {
     if (!s.placed) continue;
     char buf[80];
@@ -707,7 +1035,7 @@ void SpaSim::retry() {
   purse_ = plan_.purse;
   workerEpoch_ = 0;
   assistantEpoch_ = 0;
-  std::fill(soothers_.begin(), soothers_.end(), 0);
+  resetConstruction();
   time_ = 0;
   end_ = SpaEnd::None;
   endFresh_ = false;
@@ -1005,6 +1333,7 @@ void SpaSim::tick(double dtSeconds) {
   if (!playing_ || stopped_ || end_ != SpaEnd::None) return;
   if (dtSeconds < 0) dtSeconds = 0;
   time_ += dtSeconds;
+  tickBuilds(dtSeconds);
   paySalaries();
   arriveAndWait();
   if (!playing_) return;
@@ -1040,7 +1369,7 @@ bool SpaSim::nearestStation(float x, float y, int& index) const {
   float bestD = 36.f * 36.f;
   for (std::size_t i = 0; i < plan_.stations.size(); ++i) {
     const SpaStation& s = plan_.stations[i];
-    if (!s.placed) continue;
+    if (!s.placed || !s.ready) continue;
     const float dx = x - s.x, dy = y - s.y;
     const float d = dx * dx + dy * dy;
     if (d <= bestD) {
@@ -1056,6 +1385,9 @@ bool SpaSim::nearestStation(float x, float y, int& index) const {
 bool SpaSim::hotspot(float x, float y) const {
   if (!playing_ && end_ == SpaEnd::None) return false;
   int unused = 0;
+  if (!pendingStation_.empty() || pendingPlatform_) {
+    if (nearPlatformCell(x, y, unused)) return true;
+  }
   return nearStaff(x, y) || nearGong(x, y) || nearFinish(x, y) || nearestClient(x, y, unused) ||
          nearestStation(x, y, unused);
 }
@@ -1069,6 +1401,10 @@ void SpaSim::tryAssign(int client, int station) {
     return;
   }
   const SpaStation& s = plan_.stations[static_cast<std::size_t>(station)];
+  if (!s.ready) {
+    note("[rachel] building " + s.type + " refused client " + std::to_string(client));
+    return;
+  }
   const SpaClient& c = plan_.clients[static_cast<std::size_t>(client)];
   if (!clientWants(c, s.type)) {
     const bool sameFamily = sameFamilyWish(c, s.type);
@@ -1578,6 +1914,7 @@ void SpaSim::workerHelp() {
 
 bool SpaSim::press(float x, float y) {
   if (!playing_) return false;
+  if (pressBuild(x, y)) return true;
   if (pressStaff(x, y)) return true;
   if (nearGong(x, y)) {
     gong(true);

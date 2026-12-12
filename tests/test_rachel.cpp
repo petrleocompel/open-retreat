@@ -644,6 +644,62 @@ TEST_CASE("rachel CAD bank: symbol lookup and decode of one UI cue, one service 
   std::filesystem::remove_all(root);
 }
 
+TEST_CASE("rachel spa: BUILD places a paid station from the purse") {
+  const char* xml =
+      "<configs><globals><platform build_time=\"2\" build_cost=\"500\"/>"
+      "<stations>"
+      "<station id=\"E2\" build_time=\"3\" build_cost=\"2900\" client_time=\"22\" intake_manna=\"12\"/>"
+      "<station id=\"R3\" build_time=\"12\" build_cost=\"2400\" client_time=\"22\" intake_manna=\"24\"/>"
+      "</stations></globals><locations>"
+      "<location id=\"location01\" type=\"Tokyo Rain\">"
+      "<build_station_quote energy=\"3\" relax=\"3\" beauty=\"2\"/>"
+      "<zones file=\"configs/zone01.zxm\"/>"
+      "<start_stations><station type=\"R3\" cell=\"2\"/></start_stations>"
+      "<start_platforms cells=\"\"/>"
+      "<manna value=\"4000\"/>"
+      "<levels><level id=\"level00\"><day_time value=\"60\"/>"
+      "<blocks_interface><platforms count=\"5\"/></blocks_interface>"
+      "<clients><client arrive_time=\"1\" station=\"Energy\"><correct_station value=\"20\"/></client></clients>"
+      "<goals><client_nirvana value=\"1\"/><karma value=\"100\"/></goals>"
+      "</level></levels></location></locations></configs>";
+
+  const games::rachel::SpaLevelPlan plan = games::rachel::readSpaLevel(xml, "location01", "level00");
+  REQUIRE(plan.found);
+  CHECK(plan.stations.size() == 1);
+  CHECK(plan.autoPlaceStations == false);
+  CHECK(plan.platformBuildCost == 500);
+  CHECK(plan.quoteEnergy == 3);
+
+  std::vector<std::string> lines;
+  auto has = [&](const char* needle) {
+    for (const std::string& line : lines)
+      if (line.find(needle) != std::string::npos) return true;
+    return false;
+  };
+  games::rachel::SpaSim sim(plan, [&](const std::string& line) { lines.push_back(line); });
+  sim.registerPlatformCell(0, 10, 10);
+  sim.registerPlatformCell(2, 50, 10);
+  sim.placeStation("R3", 50, 10);
+  sim.start();
+  sim.selectBuildStation("E2");
+  CHECK(sim.press(10, 10));  // no platform yet
+  CHECK(has("build refused no_platform"));
+  sim.selectBuildPlatform();
+  CHECK(sim.press(10, 10));
+  sim.tick(2.1);
+  CHECK(has("build complete platform"));
+  sim.selectBuildStation("E2");
+  CHECK(sim.press(50, 10));  // occupied by R3
+  CHECK(has("build refused occupied"));
+  CHECK(sim.press(10, 10));
+  CHECK(sim.purse() == 600);
+  sim.tick(3.1);
+  CHECK(has("build complete station E2"));
+  lines.clear();
+  sim.selectBuildStation("E2");
+  CHECK(has("build refused sold_out"));
+}
+
 TEST_CASE("rachel spa: later levels place the stations their wishes name") {
   const char* xml =
       "<configs><globals><stations>"

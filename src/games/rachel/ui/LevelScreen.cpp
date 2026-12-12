@@ -122,7 +122,10 @@ bool LevelScreen::open(const std::string& configXml, const std::string& location
   }
   sim_ = std::make_unique<SpaSim>(
       plan_, [this](const std::string& line) { log(line); },
-      [this](const std::string& name) { playSound(name); });
+      [this](const std::string& name) { playSound(name); },
+      [this](const SpaStation& s) { revealStation(s); },
+      [this](int cell, float, float) { revealPlatform(cell); });
+  registerPlatforms();
   showStations();
 
   std::string stations;
@@ -161,23 +164,50 @@ bool LevelScreen::open(const std::string& configXml, const std::string& location
   return true;
 }
 
-void LevelScreen::showStations() {
+void LevelScreen::registerPlatforms() {
   Scene* level = scene();
   if (!level || !sim_) return;
-  for (const SpaStation& s : plan_.stations) {
-    SceneObject* platform = level->find("platform" + std::to_string(s.cell));
-    SceneObject* station = level->find(s.type);
-    if (!platform || !station) {
-      log("[rachel] station " + s.type + " has no platform" + std::to_string(s.cell));
-      continue;
-    }
+  for (int cell = 0; cell < 16; ++cell) {
+    SceneObject* platform = level->find("platform" + std::to_string(cell));
+    if (!platform) break;
     const gfx::PointF at = platform->scenePos();
-    moveTo(*station, at);
-    showQuiet(*level, *station);
-    if (const StateDoc* normal = station->doc().state("normal"))
-      if (normal->attrs.has("f")) station->frame = normal->attrs.get("f");
-    if (SceneObject* parts = level->find(s.type + "objects")) showQuiet(*level, *parts);
-    sim_->placeStation(s.type, at.x, at.y);
+    sim_->registerPlatformCell(cell, at.x, at.y);
+  }
+}
+
+void LevelScreen::revealStation(const SpaStation& s) {
+  Scene* level = scene();
+  if (!level) return;
+  SceneObject* platform = level->find("platform" + std::to_string(s.cell));
+  SceneObject* station = level->find(s.type);
+  if (!platform || !station) {
+    log("[rachel] station " + s.type + " has no platform" + std::to_string(s.cell));
+    return;
+  }
+  const gfx::PointF at = platform->scenePos();
+  moveTo(*station, at);
+  showQuiet(*level, *station);
+  if (const StateDoc* normal = station->doc().state("normal"))
+    if (normal->attrs.has("f")) station->frame = normal->attrs.get("f");
+  if (SceneObject* parts = level->find(s.type + "objects")) showQuiet(*level, *parts);
+  if (sim_) sim_->placeStation(s.type, at.x, at.y);
+}
+
+void LevelScreen::revealPlatform(int cell) {
+  Scene* level = scene();
+  if (!level) return;
+  if (SceneObject* platform = level->find("platform" + std::to_string(cell))) {
+    showQuiet(*level, *platform);
+    if (platform->doc().state("builded")) level->setState(*platform, "builded");
+    else if (platform->doc().state("normal")) level->setState(*platform, "normal");
+  }
+}
+
+void LevelScreen::showStations() {
+  if (!sim_) return;
+  for (const SpaStation& s : plan_.stations) {
+    if (!s.ready) continue;
+    revealStation(s);
   }
 }
 
@@ -226,6 +256,13 @@ void LevelScreen::retry() {
   award_ = {};
   snapshotCleared_ = false;
   sim_->retry();
+  if (Scene* level = scene()) {
+    for (const SpaStationKind& k : plan_.catalog) {
+      if (SceneObject* station = level->find(k.id)) station->visible = false;
+      if (SceneObject* parts = level->find(k.id + "objects")) parts->visible = false;
+    }
+  }
+  showStations();
   armSnapshot(last_);
   refreshHud();
 }
@@ -354,6 +391,25 @@ void LevelScreen::onDownClosedTimer() {
   if (sim_) sim_->finish();
 }
 
+void LevelScreen::onClickBuildTab() {
+  log("[rachel] OnClickBildTab");
+}
+
+void LevelScreen::onStationButtonDown(const std::string& type) {
+  if (sim_) sim_->selectBuildStation(type);
+  else log("[rachel] OnStationButtonDown ignored");
+}
+
+void LevelScreen::onDownPlatformButton() {
+  if (sim_) sim_->selectBuildPlatform();
+  else log("[rachel] OnDownPlatformButton ignored");
+}
+
+void LevelScreen::onUpPlatformButton() {
+  if (sim_) sim_->cancelBuildSelection();
+  else log("[rachel] OnUpPlatformButton ignored");
+}
+
 void LevelScreen::update(double nowMs) {
   SceneScreen::update(nowMs);
   if (gui_) gui_->update(nowMs);
@@ -380,28 +436,34 @@ void LevelScreen::draw(gfx::Renderer& r, gfx::PointF origin, float alpha) const 
 }
 
 bool LevelScreen::mouseMove(float x, float y) {
+  // Active GUI first, then the level scene, then SpaSim hotspots — no double-fire.
+  if (gui_ && gui_->mouseMove(x, y)) {
+    mouseLeave();
+    return true;
+  }
+  if (SceneScreen::mouseMove(x, y)) {
+    if (gui_) gui_->mouseLeave();
+    return true;
+  }
   if (sim_ && sim_->hotspot(x, y)) {
     mouseLeave();
     if (gui_) gui_->mouseLeave();
     return true;
   }
-  if (gui_ && gui_->mouseMove(x, y)) {
-    mouseLeave();
-    return true;
-  }
-  return SceneScreen::mouseMove(x, y);
+  return false;
 }
 
 bool LevelScreen::mouseDown(float x, float y) {
-  if (sim_ && sim_->press(x, y)) return true;
   if (gui_ && gui_->mouseDown(x, y)) return true;
-  return SceneScreen::mouseDown(x, y);
+  if (SceneScreen::mouseDown(x, y)) return true;
+  if (sim_ && sim_->press(x, y)) return true;
+  return false;
 }
 
 bool LevelScreen::mouseUp(float x, float y) {
-  if (sim_ && sim_->hotspot(x, y)) return true;
   if (gui_ && gui_->mouseUp(x, y)) return true;
-  return SceneScreen::mouseUp(x, y);
+  if (SceneScreen::mouseUp(x, y)) return true;
+  return false;
 }
 
 void LevelScreen::openDialog(SpaEnd end) {

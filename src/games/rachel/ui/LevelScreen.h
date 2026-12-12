@@ -38,9 +38,16 @@ class LevelScreen : public SceneScreen {
   // Scene natives forward here while the spa is open.
   void onGongDown();
   void onDownClosedTimer();
+  void onClickBuildTab();
+  void onStationButtonDown(const std::string& type);
+  void onDownPlatformButton();
+  void onUpPlatformButton();
 
  private:
   void showStations();
+  void revealStation(const SpaStation& s);
+  void revealPlatform(int cell);
+  void registerPlatforms();
   void drawClients(gfx::Renderer& r, gfx::PointF origin, float alpha) const;
   void noteSprite();
   void refreshHud();

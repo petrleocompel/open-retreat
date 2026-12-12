@@ -1,6 +1,6 @@
 #pragma once
 
-// Bamboo Island's playable loop (port/ROADMAP-M3-M7.md M4, port/ROADMAP-1TO1.md R2). The numbers come from
+// Bamboo Island's playable loop (port/ROADMAP-M3-M7.md M4, port/ROADMAP-1TO1.md R2–R3). The numbers come from
 // configs/config.xml and the door, waiting spots and exit from the location's zone file. A matching station builds
 // intake_manna * client_time into a pending award and adds nirvana_points.good to the client's personal meter
 // (start_nirvana from the client XML, else the archetype). Meter 10 is purple / Ready: the client waits for the gong
@@ -9,10 +9,12 @@
 // day — Finish / DownClosedTimer or the day clock does, so SILVER/GOLD stay reachable. correct_station is the wait
 // before an unseated client leaves; a busy station refuses a second client. A wrong station spends patience and karma
 // (incorrect_station / not_type and the archetype tips). Energy / Relax / Beauty match a family. Trauma and Drink
-// wishes keep the D1 rules. Start stations are always placed; later levels also place asked-for stations. Walks still
-// use the waiting spot for clicks. A sent client takes a nirvana-room seat (D2 mode vectors). Unserved leaves apply
-// loss_nirvana. Zone workman hire / soothers stay as in D3. Station construction, platforms, furniture, the drink bar,
-// trauma sprites and CPP_* scene verbs are not simulated.
+// wishes keep the D1 rules. Start stations are always placed. Locations with build_station_quote all zero (Bamboo) still
+// auto-place asked-for stations for campaign breadth; Tokyo and later retreats require BUILD-tab construction from the
+// location purse (build_cost / build_time, task_build_station / task_build_platform). Walks still use the waiting spot
+// for clicks. A sent client takes a nirvana-room seat (D2 mode vectors). Unserved leaves apply loss_nirvana. Zone
+// workman hire / soothers stay as in D3. Furniture, multiseat, the drink bar, trauma sprites and most CPP_* scene verbs
+// are not simulated.
 
 #include <functional>
 #include <optional>
@@ -31,9 +33,22 @@ struct SpaStation {
   int clientTime = 10;   // globals station client_time, seconds
   int intakeManna = 0;   // globals station intake_manna
   int sootersCost = 0;   // sooters_cost, paid from the location purse when a worker builds soothers
+  int buildCost = 0;     // globals station build_cost
+  int buildTime = 0;     // globals station build_time, seconds
   float x = 0;
   float y = 0;
   bool placed = false;  // a scene platform supplied a click point
+  bool ready = true;    // false while task_build_station is running
+};
+
+// Catalog row from globals <stations><station id=.../>.
+struct SpaStationKind {
+  std::string id;
+  int clientTime = 10;
+  int intakeManna = 0;
+  int sootersCost = 0;
+  int buildCost = 0;
+  int buildTime = 0;
 };
 
 struct SpaClient {
@@ -81,7 +96,17 @@ struct SpaLevelPlan {
   std::string zoneFile;
   std::string scenePath;
   std::string guiPath;
-  std::vector<SpaStation> stations;  // start_stations, then stations this level's clients ask for
+  std::vector<SpaStation> stations;  // start_stations, then built / (Bamboo) auto-placed stations
+  std::vector<SpaStationKind> catalog;  // globals station table for BUILD
+  std::vector<int> startPlatforms;      // location start_platforms cells
+  int platformBuildCost = 500;          // globals <platform build_cost>
+  int platformBuildTime = 8;            // globals <platform build_time>
+  int platformBuildBudget = 0;          // level blocks_interface/platforms count
+  int quoteEnergy = 0;                  // location build_station_quote
+  int quoteRelax = 0;
+  int quoteBeauty = 0;
+  // True when every quote is 0: keep F4-style auto stations (Bamboo). Tokyo+ builds instead.
+  bool autoPlaceStations = false;
   std::vector<SpaClient> clients;
   std::vector<gfx::PointF> waiting;  // zone <waiting> points, client i uses point i
   gfx::PointF door{};                // zone <door>, where a client appears
@@ -200,9 +225,18 @@ class SpaSim {
   // and a `*_mode_N` name when the nirvana count enters a higher music_range band. A finished client who
   // takes a nirvana-room seat can also post nirvana_mode_4 .. nirvana_mode_7 when that step is higher.
   SpaSim(SpaLevelPlan plan, std::function<void(const std::string&)> log,
-         std::function<void(const std::string&)> cue = {});
+         std::function<void(const std::string&)> cue = {},
+         std::function<void(const SpaStation&)> onStationReady = {},
+         std::function<void(int cell, float x, float y)> onPlatformReady = {});
 
   void placeStation(const std::string& type, float x, float y);
+  // Scene platformN positions. Ready cells start from start_platforms ∪ start-station cells.
+  void registerPlatformCell(int cell, float x, float y);
+  // BUILD tab: OnStationButtonDown / OnDownPlatformButton / OnUpPlatformButton.
+  void selectBuildStation(const std::string& type);
+  void selectBuildPlatform();
+  void cancelBuildSelection();
+  int purse() const { return purse_; }
   // Play has begun: time starts at 0. A second start without retry is ignored.
   void start();
   // Posts the mode for the nirvana count now, if that band is higher than the one already posted.
@@ -236,10 +270,10 @@ class SpaSim {
   // DownClosedTimer / Finish: end the day as a win when goalsMet.
   void finish();
 
-  // A click in scene pixels. True when it lands on a waiting client, a placed station, the gong, or Finish.
-  // Selecting a client, then a free matching station, assigns; a busy station stays busy. A wrong station
-  // is not seated: same family spends incorrect_station and not_station, a different family spends not_type and
-  // not_type_station. A waiting client is hit at the waiting spot, including while still walking there.
+  // A click in scene pixels. True when it lands on a waiting client, a placed ready station, a build target,
+  // the gong, or Finish. Selecting a client, then a free matching station, assigns; a busy station stays busy.
+  // A wrong station is not seated: same family spends incorrect_station and not_station, a different family
+  // spends not_type and not_type_station. A waiting client is hit at the waiting spot, including while still walking there.
   bool press(float x, float y);
   bool hotspot(float x, float y) const;
 
@@ -327,11 +361,32 @@ class SpaSim {
   void sendReady(bool manual);
   void noteGoals();
   void scoreDayEnd();
+  void tickBuilds(double dt);
+  bool pressBuild(float x, float y);
+  bool nearPlatformCell(float x, float y, int& cell) const;
+  int familyQuote(char family) const;
+  int familyBuilt(char family) const;
+  const SpaStationKind* findKind(const std::string& type) const;
+  bool cellHasStation(int cell) const;
+  void resetConstruction();
   static const char* phaseName(Phase phase);
+  static char familyOf(const std::string& type);
+
+  struct BuildJob {
+    enum class Kind { Station, Platform } kind = Kind::Station;
+    std::string type;
+    int cell = -1;
+    double left = 0;
+    float x = 0;
+    float y = 0;
+    int cost = 0;
+  };
 
   SpaLevelPlan plan_;
   std::function<void(const std::string&)> log_;
   std::function<void(const std::string&)> cue_;
+  std::function<void(const SpaStation&)> onStationReady_;
+  std::function<void(int, float, float)> onPlatformReady_;
   std::vector<ClientRun> runs_;
   std::vector<int> occupant_;  // client index, or -1
   int selected_ = -1;
@@ -356,6 +411,15 @@ class SpaSim {
   int assistantEpoch_ = 0;
   bool goalsNoted_ = false;  // logged Finish-available once
   std::vector<char> soothers_;  // station index has had task_build_soothers
+  std::size_t startStationCount_ = 0;
+  std::vector<char> platformReady_;
+  std::vector<char> platformStartReady_;
+  std::vector<gfx::PointF> platformPos_;
+  std::vector<char> platformKnown_;
+  int platformsBuilt_ = 0;
+  std::string pendingStation_;
+  bool pendingPlatform_ = false;
+  std::vector<BuildJob> builds_;
 };
 
 }  // namespace choco::games::rachel

@@ -521,6 +521,26 @@ void GameController::onDownClosedTimer() {
   else ctx_.log.write("[rachel] DownClosedTimer ignored");
 }
 
+void GameController::onClickBuildTab() {
+  if (spa_) spa_->onClickBuildTab();
+  else ctx_.log.write("[rachel] OnClickBildTab ignored");
+}
+
+void GameController::onStationButtonDown(const std::string& type) {
+  if (spa_) spa_->onStationButtonDown(type);
+  else ctx_.log.write("[rachel] OnStationButtonDown ignored");
+}
+
+void GameController::onDownPlatformButton() {
+  if (spa_) spa_->onDownPlatformButton();
+  else ctx_.log.write("[rachel] OnDownPlatformButton ignored");
+}
+
+void GameController::onUpPlatformButton() {
+  if (spa_) spa_->onUpPlatformButton();
+  else ctx_.log.write("[rachel] OnUpPlatformButton ignored");
+}
+
 void GameController::onWin() {
   if (state_ != 7) {
     ctx_.log.write("[rachel] Win ignored");
