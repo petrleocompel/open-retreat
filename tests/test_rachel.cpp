@@ -2,10 +2,14 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <memory>
+#include <optional>
 #include <string>
+#include <vector>
 
 #include "assets/AssetFS.h"
 #include "audio/Audio.h"
@@ -543,6 +547,23 @@ TEST_CASE("rachel CAD bank: symbol lookup and decode of one UI cue, one service 
   REQUIRE(env);
   CHECK(env->kind == audio::Kind::MusicFile);
   CHECK(env->files.at(0) == "BambooIsland.ogg");
+  CHECK(env->delayImmediate);
+  CHECK(env->delayMinMs == 0);
+  CHECK(env->delayMaxMs == 1000);
+  CHECK(env->repeatsMin == 1);
+  CHECK(env->repeatsMax == 1);
+  REQUIRE(env->branches.size() == 1);
+  CHECK(env->branches.at(0) == "BambooIsland");
+  const audio::EventDef* clickEv = table->lookup("button_click");
+  REQUIRE(clickEv);
+  CHECK(clickEv->delayImmediate);
+  CHECK(clickEv->delayMinMs == 0);
+  CHECK(clickEv->delayMaxMs == 1000);
+  CHECK(clickEv->repeatsMin == 1);
+  CHECK(clickEv->repeatsMax == 1);
+  CHECK(clickEv->branches.empty());
+  CHECK(table->lookup("tokyo_environment")->branches.at(0) == "TokyoRain");
+  CHECK(music->delayMinMs == -1);
   CHECK(table->lookup("tokyo_environment")->files.at(0) == "TokyoRain.ogg");
   CHECK(table->lookup("newage_environment")->files.at(0) == "NewAgeContemp.ogg");
   CHECK(table->lookup("asian_environment")->files.at(0) == "mystic.ogg");
@@ -554,6 +575,8 @@ TEST_CASE("rachel CAD bank: symbol lookup and decode of one UI cue, one service 
   REQUIRE(mode1);
   REQUIRE(mode2);
   REQUIRE(mode7);
+  CHECK(mode1->delayMinMs == -1);
+  CHECK(mode1->branches.empty());
   CHECK(mode1->kind == audio::Kind::Music);
   CHECK(mode1->music.present);
   CHECK(mode1->files.size() == 1);
@@ -1275,4 +1298,268 @@ TEST_CASE("rachel audio: tokyo_mode_3 and tropical_mode_3 alias to mode 2") {
   CHECK(tokyoAlias == 1);
   CHECK(tropicalAlias == 1);
   CHECK(unknown == 0);
+}
+
+namespace {
+
+std::vector<std::uint8_t> readFixtureOgg() {
+  const std::filesystem::path path = std::filesystem::path(CHOCO_TEST_ASSETS) / "audio" / "sine_stereo.ogg";
+  std::ifstream in(path, std::ios::binary);
+  return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+const audio::EventTable* writeGraphProject(const std::filesystem::path& dir, const std::string& xml,
+                                            const std::vector<const char*>& oggs,
+                                            std::unique_ptr<const audio::EventTable>& owned) {
+  std::filesystem::remove_all(dir);
+  std::filesystem::create_directories(dir / "cadi" / "audio");
+  for (const char* name : oggs) std::ofstream(dir / "cadi" / "audio" / name) << "x";
+  std::ofstream(dir / "cadi" / "project.xml") << xml;
+  assets::AssetFS fs(dir.string(), "");
+  owned = games::rachel::cadiAudioEvents(fs);
+  return owned.get();
+}
+
+int countLine(const std::vector<std::string>& lines, const std::string& exact) {
+  int n = 0;
+  for (const std::string& line : lines)
+    if (line == exact) ++n;
+  return n;
+}
+
+}  // namespace
+
+TEST_CASE("rachel cadi graph: immediate delay plays now, a held delay waits, a repeater repeats, stop drops the rest") {
+  const std::vector<std::uint8_t> sine = readFixtureOgg();
+  REQUIRE(!sine.empty());
+  const std::filesystem::path dir = std::filesystem::path(CHOCO_TEST_OUT) / "rachel_cadi_graph";
+  const char* xml = R"xml(<?xml version="1.0" ?>
+<Project>
+  <PropertySet>
+    <Name>now</Name>
+    <PlayerType>MixerChannel</PlayerType>
+    <Parent>New Mixer 2</Parent>
+    <ChildName>Now Delay</ChildName>
+  </PropertySet>
+  <PropertySet>
+    <Name>Now Delay</Name>
+    <PlayerType>Repeater</PlayerType>
+    <Caption>Delay</Caption>
+    <Immediate>true</Immediate>
+    <IntervalMin>0</IntervalMin>
+    <IntervalMax>1000</IntervalMax>
+    <RepeatsMin>1</RepeatsMin>
+    <RepeatsMax>1</RepeatsMax>
+    <ChildName>Now Repeat</ChildName>
+  </PropertySet>
+  <PropertySet>
+    <Name>Now Repeat</Name>
+    <PlayerType>Repeater</PlayerType>
+    <IntervalMin>0</IntervalMin>
+    <IntervalMax>1000</IntervalMax>
+    <RepeatsMin>1</RepeatsMin>
+    <RepeatsMax>1</RepeatsMax>
+    <ChildName>now clip</ChildName>
+  </PropertySet>
+  <PropertySet>
+    <Name>now clip</Name>
+    <PlayerType>LoopBox</PlayerType>
+    <ResourceName>sfx\now.ogg</ResourceName>
+  </PropertySet>
+  <PropertySet>
+    <Name>held</Name>
+    <PlayerType>MixerChannel</PlayerType>
+    <Parent>New Mixer 2</Parent>
+    <ChildName>Held Delay</ChildName>
+  </PropertySet>
+  <PropertySet>
+    <Name>Held Delay</Name>
+    <PlayerType>Repeater</PlayerType>
+    <Caption>Delay</Caption>
+    <Immediate>false</Immediate>
+    <IntervalMin>250</IntervalMin>
+    <IntervalMax>250</IntervalMax>
+    <RepeatsMin>1</RepeatsMin>
+    <RepeatsMax>1</RepeatsMax>
+    <ChildName>held clip</ChildName>
+  </PropertySet>
+  <PropertySet>
+    <Name>held clip</Name>
+    <PlayerType>LoopBox</PlayerType>
+    <ResourceName>sfx\held.ogg</ResourceName>
+  </PropertySet>
+  <PropertySet>
+    <Name>again</Name>
+    <PlayerType>MixerChannel</PlayerType>
+    <Parent>New Mixer 2</Parent>
+    <ChildName>Again Repeat</ChildName>
+  </PropertySet>
+  <PropertySet>
+    <Name>Again Repeat</Name>
+    <PlayerType>Repeater</PlayerType>
+    <Immediate>true</Immediate>
+    <IntervalMin>100</IntervalMin>
+    <IntervalMax>100</IntervalMax>
+    <RepeatsMin>3</RepeatsMin>
+    <RepeatsMax>3</RepeatsMax>
+    <ChildName>again clip</ChildName>
+  </PropertySet>
+  <PropertySet>
+    <Name>again clip</Name>
+    <PlayerType>LoopBox</PlayerType>
+    <ResourceName>sfx\again.ogg</ResourceName>
+  </PropertySet>
+  <PropertySet>
+    <Name>pick</Name>
+    <PlayerType>MixerChannel</PlayerType>
+    <Parent>New Mixer 2</Parent>
+    <ChildName>Sel</ChildName>
+  </PropertySet>
+  <PropertySet>
+    <Name>Sel</Name>
+    <PlayerType>RandomSelector</PlayerType>
+    <ChildName>Mix</ChildName>
+  </PropertySet>
+  <PropertySet>
+    <Name>Mix</Name>
+    <PlayerType>Mixer</PlayerType>
+    <SoundList><StringList><String>BranchA</String><String>BranchB</String></StringList></SoundList>
+  </PropertySet>
+  <PropertySet>
+    <Name>BranchA</Name>
+    <PlayerType>MixerChannel</PlayerType>
+    <ChildName>a clip</ChildName>
+  </PropertySet>
+  <PropertySet>
+    <Name>a clip</Name>
+    <PlayerType>LoopBox</PlayerType>
+    <ResourceName>sfx\a.ogg</ResourceName>
+  </PropertySet>
+  <PropertySet>
+    <Name>BranchB</Name>
+    <PlayerType>MixerChannel</PlayerType>
+    <ChildName>b clip</ChildName>
+  </PropertySet>
+  <PropertySet>
+    <Name>b clip</Name>
+    <PlayerType>LoopBox</PlayerType>
+    <ResourceName>sfx\b.ogg</ResourceName>
+  </PropertySet>
+</Project>
+)xml";
+  std::unique_ptr<const audio::EventTable> owned;
+  const audio::EventTable* table =
+      writeGraphProject(dir, xml, {"now.ogg", "held.ogg", "again.ogg", "a.ogg", "b.ogg"}, owned);
+  REQUIRE(table);
+  const audio::EventDef* now = table->lookup("now");
+  const audio::EventDef* held = table->lookup("held");
+  const audio::EventDef* again = table->lookup("again");
+  const audio::EventDef* pick = table->lookup("pick");
+  REQUIRE(now);
+  REQUIRE(held);
+  REQUIRE(again);
+  REQUIRE(pick);
+  CHECK(now->delayImmediate);
+  CHECK(now->delayMaxMs == 1000);
+  CHECK(now->repeatsMin == 1);
+  CHECK_FALSE(held->delayImmediate);
+  CHECK(held->delayMinMs == 250);
+  CHECK(held->delayMaxMs == 250);
+  CHECK(again->repeatsMin == 3);
+  CHECK(again->repeatsMax == 3);
+  CHECK(again->repeatGapMinMs == 100);
+  REQUIRE(pick->branches.size() == 2);
+  CHECK(pick->branches.at(0) == "BranchA");
+  CHECK(pick->branches.at(1) == "BranchB");
+  CHECK(pick->files.at(0) == "a.ogg");
+  CHECK(pick->files.at(1) == "b.ogg");
+
+  auto make = [&](std::vector<std::string>& lines) {
+    return std::make_unique<audio::Audio>(
+        [&](const std::string&) -> std::optional<audio::SoundCache::Bytes> { return sine; }, *table,
+        [&](const std::string& line) { lines.push_back(line); }, 1);
+  };
+
+  {
+    std::vector<std::string> lines;
+    auto audio = make(lines);
+    audio->update(0);
+    audio->event("now");
+    CHECK(countLine(lines, "[audio] now delay 0 ms") == 1);
+    CHECK(countLine(lines, "[audio] now repeat 1/1") == 1);
+    CHECK(countLine(lines, "[audio] now -> oneshot now.ogg") == 1);
+    CHECK(audio->mixer().activeVoices() == 1);
+    audio->update(1000);
+    CHECK(countLine(lines, "[audio] now -> oneshot now.ogg") == 1);
+  }
+  {
+    std::vector<std::string> lines;
+    auto audio = make(lines);
+    audio->update(0);
+    audio->event("held");
+    CHECK(countLine(lines, "[audio] held delay 250 ms") == 1);
+    CHECK(countLine(lines, "[audio] held -> oneshot held.ogg") == 0);
+    audio->update(249);
+    CHECK(countLine(lines, "[audio] held -> oneshot held.ogg") == 0);
+    audio->update(250);
+    CHECK(countLine(lines, "[audio] held -> oneshot held.ogg") == 1);
+    CHECK(audio->mixer().activeVoices() >= 1);
+  }
+  {
+    std::vector<std::string> lines;
+    auto audio = make(lines);
+    audio->update(0);
+    audio->event("held");
+    audio->event("stop_sfx");
+    audio->update(500);
+    CHECK(countLine(lines, "[audio] held delay 250 ms") == 1);
+    CHECK(countLine(lines, "[audio] held -> oneshot held.ogg") == 0);
+    CHECK(countLine(lines, "[audio] stop_sfx -> stop sfx") == 1);
+  }
+  {
+    std::vector<std::string> lines;
+    auto audio = make(lines);
+    audio->update(0);
+    audio->event("again");
+    CHECK(countLine(lines, "[audio] again repeat 1/3") == 1);
+    CHECK(countLine(lines, "[audio] again -> oneshot again.ogg") == 1);
+    audio->update(99);
+    CHECK(countLine(lines, "[audio] again repeat 2/3") == 0);
+    audio->update(100);
+    CHECK(countLine(lines, "[audio] again repeat 2/3") == 1);
+    CHECK(countLine(lines, "[audio] again -> oneshot again.ogg") == 2);
+    audio->update(200);
+    CHECK(countLine(lines, "[audio] again repeat 3/3") == 1);
+    CHECK(countLine(lines, "[audio] again -> oneshot again.ogg") == 3);
+  }
+  {
+    std::vector<std::string> lines;
+    auto audio = make(lines);
+    audio->update(0);
+    audio->event("again");
+    audio->event("stop_again");
+    audio->update(500);
+    CHECK(countLine(lines, "[audio] again -> oneshot again.ogg") == 1);
+    CHECK(countLine(lines, "[audio] again repeat 2/3") == 0);
+  }
+  {
+    std::vector<std::string> lines;
+    auto audio = make(lines);
+    audio->update(0);
+    audio->event("pick");
+    audio->event("pick");
+    std::vector<std::string> branches, files;
+    for (const std::string& line : lines) {
+      if (line.rfind("[audio] pick random ", 0) == 0) branches.push_back(line.substr(std::string("[audio] pick random ").size()));
+      if (line.rfind("[audio] pick -> oneshot ", 0) == 0) files.push_back(line.substr(std::string("[audio] pick -> oneshot ").size()));
+    }
+    REQUIRE(branches.size() == 2);
+    REQUIRE(files.size() == 2);
+    CHECK(branches[0] != branches[1]);
+    CHECK((branches[0] == "BranchA" || branches[0] == "BranchB"));
+    CHECK((branches[1] == "BranchA" || branches[1] == "BranchB"));
+    CHECK(files[0] == (branches[0] == "BranchA" ? "a.ogg" : "b.ogg"));
+    CHECK(files[1] == (branches[1] == "BranchA" ? "a.ogg" : "b.ogg"));
+  }
+  std::filesystem::remove_all(dir);
 }

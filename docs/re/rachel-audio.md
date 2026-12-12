@@ -16,6 +16,33 @@ The cue plays every loop-box stem whose own window overlaps that clip, layered a
 with the clip's `MasterModeFadeTime` / `SourceModeFadeTime`. In this bank each retail mode window holds one
 stem, so the cue switches to that stem instead of always playing the arrangement's first sample. A window
 that covers two stems layers both (the mixer allows nine). Stems outside the window belong to the other modes.
+Mode clips and `menu_music` do not pass through a Delay, a Repeater or a RandomSelector. SFX channels and
+the environment channels do.
+
+## Delay, repeater, selector
+
+There is no `PlayerType` named Delay. A delay is a `Repeater` whose `Caption` is `Delay`
+(`Immediate`, `IntervalMin`, `IntervalMax`, `RepeatsMin`, `RepeatsMax`). In this bank every one of those
+is `Immediate=true`, interval 0..1000 ms, and one repeat. `Immediate` means the interval is not a pre-roll
+(the same reading as `docs/re/audio.md`: the delay repeater is effectively immediate). The cue logs
+`[audio] <name> delay 0 ms` and plays the child at once. A delay with `Immediate` false, or with the
+element omitted, waits a uniform draw in `[IntervalMin, IntervalMax]` milliseconds and logs that number.
+`stop_sfx`, `stop_music` or `stop_<name>` drops a hit that has not started yet.
+
+The next node is a plain `Repeater` (no caption). This bank's plain repeaters omit `Immediate` and set
+repeats to 1 and the interval to 0..1000. A missing `Immediate` does not hold the first hit; the interval
+is the gap before a later repeat. One repeat therefore logs `[audio] <name> repeat 1/1` and plays once.
+`RepeatsMin`..`RepeatsMax` above 1 plays that many times, logging `[audio] <name> repeat k/n` on each hit,
+with a fresh draw of the interval between them. Explicit `Immediate=false`, and no Delay node in front,
+holds the first hit for one gap.
+
+A `RandomSelector` picks one entry of its child mixer's `SoundList` (a `Randomizer` with its own
+`SoundList` uses the same rule). One child is that child: every environment bed in this bank logs
+`[audio] <name> random <branch>` and plays the sample that branch reaches (`BambooIsland` for
+`bamboo_environment`, and the singular alias the EXE posts). Two or more children follow the selector
+rule in `docs/re/audio.md`: not the child picked last time, and not a child whose voice is still playing.
+The log names the branch; the oneshot or music file is that branch's sample. A `Randomizer` with only a
+`ChildName` is a pitch/volume vary, not a branch, and is not applied.
 
 | Cue | Kind | File |
 | --- | --- | --- |
@@ -81,7 +108,10 @@ when the SoundEvent is posted. No sample is invented for them.
 These are silent or simplified. They are not reported as unknown events when the table has a row for them.
 
 - Stems that sit outside a mode's window. They are the other modes of the same arrangement, not a skipped
-  layer of this cue. Delays, envelopes, randomizers, repeaters, mutual exclusion and the VST plugins are not run.
+  layer of this cue.
+- Envelope curves (including the 1001 ms attack/release on the environment chain), Randomizer pitch and
+  volume vary, mutual exclusion, and the VST instrument and effect plugins. Those nodes are still walked
+  through. They do not change the sample or its level.
 - `tokyo_mode_3` and `tropical_mode_3` have no clip of their own. A post aliases to mode 2 of the same
   family, as above. Nothing in this port invents a sample for them.
 - Nirvana-room cushion sprites. The seat count, the step log and the mode cues above are run.

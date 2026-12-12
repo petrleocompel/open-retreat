@@ -675,7 +675,12 @@ if(Python3_Interpreter_FOUND)
               --openconche $<TARGET_FILE:openconche>
               --assets ${CHOCO_RACHEL_ASSETS}
               --workdir ${CMAKE_CURRENT_BINARY_DIR}/test_out/rachel_d5)
-    set_tests_properties(rachel_m4 rachel_m6 rachel_f1 rachel_f2 rachel_f5 rachel_d1 rachel_d2 rachel_d3 PROPERTIES TIMEOUT 300)
+    add_test(NAME rachel_d4
+      COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_rachel_d4.py
+              --openconche $<TARGET_FILE:openconche>
+              --assets ${CHOCO_RACHEL_ASSETS}
+              --workdir ${CMAKE_CURRENT_BINARY_DIR}/test_out/rachel_d4)
+    set_tests_properties(rachel_m4 rachel_m6 rachel_f1 rachel_f2 rachel_f5 rachel_d1 rachel_d2 rachel_d3 rachel_d4 PROPERTIES TIMEOUT 300)
     set_tests_properties(rachel_d5 PROPERTIES TIMEOUT 400)
   endif()
   # The Great Chocolate Chase (docs/design/greatcc.md section 6): the Windows install (assets.pfp) and the Mac bundle's loose

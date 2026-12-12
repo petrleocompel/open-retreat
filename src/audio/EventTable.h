@@ -113,6 +113,16 @@ struct EventDef {
   bool loop = false;     // MusicFile: the file repeats
   bool restart = false;  // Oneshot: releases its own voice before it plays (a spec event that stops its own sound first)
 
+  // Rachel's CAD graph (docs/re/rachel-audio.md). -1 means that node was not on the cue.
+  // A Delay repeater with delayImmediate plays at once: the interval is the gap between repeats, and a
+  // one-repeat delay has no second hit. Immediate clear postpones the child by a draw in [delayMinMs, delayMaxMs].
+  int delayMinMs = -1, delayMaxMs = -1;
+  bool delayImmediate = true;
+  int repeatsMin = -1, repeatsMax = -1;  // plain Repeater: how many times the child plays
+  int repeatGapMinMs = 0, repeatGapMaxMs = 0;
+  bool repeatImmediate = true;  // false: the first hit waits one gap (only when no Delay node did)
+  std::vector<std::string> branches;  // RandomSelector / Randomizer SoundList; one name per file when several
+
   // The exact resource of a file this event lists (by basename); a null result when the event doesn't list it.
   const Resource* resourceOf(const std::string& basename) const;
 };

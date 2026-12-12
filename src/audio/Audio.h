@@ -132,6 +132,17 @@ class Audio {
   void applyGroupGains();
   std::unique_ptr<MusicTrack> buildTrack(const EventDef& def, Part part);
   void reap();
+  // The switch in event(), without the CAD graph. A delayed or repeated hit calls this later.
+  void dispatch(const std::string& name, const Resolved& r);
+  // Delay, repeater and random-selector nodes. True when this call owned the play (now or scheduled).
+  bool beginGraph(const std::string& name, const Resolved& r);
+  int drawInclusive(int lo, int hi);
+  int pickBranch(const EventDef& def, int index);
+  std::size_t fileIndex(const EventDef& def) const;
+  void rememberBranch(int index, const EventDef& def, std::size_t i, int slot);
+  void fireDue();
+  void cancelDueName(const std::string& name);
+  void cancelDueGroup(bool music, bool sfx);
 
   LogSink log_;
   const EventTable& table_;
@@ -178,6 +189,19 @@ class Audio {
   std::string envFile_;  // a bed started by setAmbientFile (envIndex_ is -1 then)
   double audioMs_ = 0;
   double sweetenerAt_ = -1;
+
+  // CAD graph hits that are not playing yet (a delay, or a later repeat).
+  struct DuePlay {
+    double at = 0;
+    std::string name;
+    int file = 0;
+    int ordinal = 1;
+    int repeats = 1;
+    int gapMin = 0, gapMax = 0;
+    bool logRepeat = false;
+  };
+  std::vector<DuePlay> due_;
+  int graphFile_ = -1;  // file index for the play in dispatch; -1 = the first file
 
   // Pump mode.
   bool pump_ = true;

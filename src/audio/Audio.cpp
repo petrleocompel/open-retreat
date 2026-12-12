@@ -345,6 +345,140 @@ void Audio::startEnvironment(const EventDef& def, int index) {
   log("[audio] " + def.name + " -> environment " + joinFiles(def.files));
 }
 
+int Audio::drawInclusive(int lo, int hi) {
+  if (hi < lo) std::swap(lo, hi);
+  const int span = hi - lo + 1;
+  if (span <= 1) return lo;
+  const int pick = static_cast<int>(rng_.uniform() * static_cast<double>(span));
+  return lo + std::min(pick, span - 1);
+}
+
+std::size_t Audio::fileIndex(const EventDef& def) const {
+  if (graphFile_ < 0 || def.files.empty()) return 0;
+  const auto i = static_cast<std::size_t>(graphFile_);
+  return i < def.files.size() ? i : def.files.size() - 1;
+}
+
+void Audio::rememberBranch(int index, const EventDef& def, std::size_t i, int slot) {
+  if (def.branches.size() < 2 || def.branches.size() != def.files.size() || i >= def.branches.size()) return;
+  auto& state = children_[index];
+  if (state.size() != def.branches.size()) state.assign(def.branches.size(), Child{});
+  state[i] = {slot, mixer_.voicePcm(slot)};
+}
+
+int Audio::pickBranch(const EventDef& def, int index) {
+  const std::size_t n = def.branches.size();
+  if (n <= 1) return 0;
+  // Same rule as OneshotRandom (AU s.10.6): never the child picked last time, and a child whose
+  // voice is still playing is skipped.
+  auto& state = children_[index];
+  if (state.size() != n) state.assign(n, Child{});
+  std::vector<std::size_t> open;
+  for (std::size_t i = 0; i < n; ++i) {
+    const Child& c = state[i];
+    const bool playing = c.slot >= 0 && mixer_.voiceActive(c.slot, c.pcm);
+    if (playing || static_cast<int>(i) + 1 == lastPick_[index]) continue;
+    open.push_back(i);
+  }
+  if (open.empty()) return -1;
+  const std::size_t pick = open[static_cast<std::size_t>(rng_.uniform() * static_cast<double>(open.size()))];
+  lastPick_[index] = static_cast<int>(pick) + 1;
+  return static_cast<int>(pick);
+}
+
+void Audio::cancelDueName(const std::string& name) {
+  due_.erase(std::remove_if(due_.begin(), due_.end(), [&](const DuePlay& d) { return d.name == name; }), due_.end());
+}
+
+void Audio::cancelDueGroup(bool music, bool sfx) {
+  due_.erase(std::remove_if(due_.begin(), due_.end(), [&](const DuePlay& d) {
+               const EventDef* def = table_.lookup(d.name);
+               if (!def) return true;
+               if (music && (def->group == Group::Music || def->kind == Kind::Music || def->kind == Kind::MusicFile)) return true;
+               if (sfx && def->group == Group::Sfx) return true;
+               return false;
+             }),
+             due_.end());
+}
+
+void Audio::fireDue() {
+  for (int guard = 0; guard < 32; ++guard) {
+    std::vector<DuePlay> ready;
+    std::vector<DuePlay> left;
+    for (DuePlay& d : due_) {
+      if (d.at <= audioMs_ + 1e-9) ready.push_back(std::move(d));
+      else left.push_back(std::move(d));
+    }
+    if (ready.empty()) {
+      due_ = std::move(left);
+      return;
+    }
+    due_ = std::move(left);
+    for (DuePlay& d : ready) {
+      const Resolved r = table_.resolve(d.name);
+      if (!r.def) continue;
+      if (d.logRepeat)
+        log("[audio] " + d.name + " repeat " + std::to_string(d.ordinal) + "/" + std::to_string(d.repeats));
+      graphFile_ = d.file;
+      dispatch(d.name, r);
+      graphFile_ = -1;
+      if (d.ordinal < d.repeats) {
+        d.at = audioMs_ + static_cast<double>(drawInclusive(d.gapMin, d.gapMax));
+        d.ordinal += 1;
+        due_.push_back(std::move(d));
+      }
+    }
+  }
+}
+
+bool Audio::beginGraph(const std::string& name, const Resolved& r) {
+  const EventDef& def = *r.def;
+  const bool play = def.kind == Kind::Oneshot || def.kind == Kind::Loop || def.kind == Kind::MusicFile;
+  const bool graph = def.delayMinMs >= 0 || def.repeatsMin >= 0 || !def.branches.empty();
+  if (!play || !graph) return false;
+
+  int delay = 0;
+  const bool haveDelay = def.delayMinMs >= 0;
+  if (haveDelay) {
+    delay = def.delayImmediate ? 0 : drawInclusive(def.delayMinMs, def.delayMaxMs);
+    log("[audio] " + name + " delay " + std::to_string(delay) + " ms");
+  }
+  int reps = 1;
+  const bool haveRep = def.repeatsMin >= 0;
+  int gapMin = 0, gapMax = 0;
+  if (haveRep) {
+    const int lo = std::max(1, def.repeatsMin);
+    const int hi = std::max(lo, def.repeatsMax);
+    reps = drawInclusive(lo, hi);
+    gapMin = def.repeatGapMinMs;
+    gapMax = def.repeatGapMaxMs;
+    // A repeater that is not immediate, and that has no Delay node in front of it, holds the first hit.
+    if (!def.repeatImmediate && !haveDelay) delay = drawInclusive(gapMin, gapMax);
+  }
+  int file = 0;
+  if (!def.branches.empty()) {
+    file = pickBranch(def, r.index);
+    if (file < 0) {
+      log("[audio] " + name + " random: every child is still playing");
+      return true;
+    }
+    log("[audio] " + name + " random " + def.branches[static_cast<std::size_t>(file)]);
+  }
+  if (delay > 0) {
+    due_.push_back(DuePlay{audioMs_ + static_cast<double>(delay), name, file, 1, reps, gapMin, gapMax, haveRep});
+    return true;
+  }
+  if (haveRep) log("[audio] " + name + " repeat 1/" + std::to_string(reps));
+  graphFile_ = file;
+  dispatch(name, r);
+  graphFile_ = -1;
+  if (reps > 1) {
+    const int gap = drawInclusive(gapMin, gapMax);
+    due_.push_back(DuePlay{audioMs_ + static_cast<double>(gap), name, file, 2, reps, gapMin, gapMax, haveRep});
+  }
+  return true;
+}
+
 void Audio::event(const std::string& name) {
   // Rachel's CAD has no tokyo_mode_3 or tropical_mode_3 clip. The EXE still names them. Play mode 2
   // and say so. Nothing here invents a sample.
@@ -359,6 +493,11 @@ void Audio::event(const std::string& name) {
     if (unknownLogged_.insert(name).second) log("[audio] unknown event " + name);
     return;
   }
+  if (beginGraph(name, r)) return;
+  dispatch(name, r);
+}
+
+void Audio::dispatch(const std::string& name, const Resolved& r) {
   const EventDef& def = *r.def;
   switch (def.kind) {
     case Kind::Direct:
@@ -370,10 +509,12 @@ void Audio::event(const std::string& name) {
       break;
     case Kind::Oneshot:
       if (!def.files.empty()) {
+        const std::size_t i = fileIndex(def);
         bumpFired(name);
-        log("[audio] " + name + " -> oneshot " + def.files[0]);
+        log("[audio] " + name + " -> oneshot " + def.files[i]);
         if (def.restart) mixer_.release(r.index, 0);
-        playCadi(def, resourceAt(def, false, 0), false, def.channelVolume, 0, def.restart ? r.index : -1);
+        const int slot = playCadi(def, resourceAt(def, false, i), false, def.channelVolume, 0, def.restart ? r.index : -1);
+        rememberBranch(r.index, def, i, slot);
       }
       break;
     case Kind::OneshotRandom: {
@@ -405,11 +546,13 @@ void Audio::event(const std::string& name) {
     }
     case Kind::Loop:
       if (!def.files.empty()) {
+        const std::size_t i = fileIndex(def);
         // A loop that is already running restarts (AU s.7.3, open RE question 2).
         mixer_.release(r.index, 0);
         bumpFired(name);
-        log("[audio] " + name + " -> loop " + def.files[0]);
-        playCadi(def, resourceAt(def, false, 0), true, def.channelVolume, static_cast<float>(std::max(def.attackMs, 0)), r.index);
+        log("[audio] " + name + " -> loop " + def.files[i]);
+        const int slot = playCadi(def, resourceAt(def, false, i), true, def.channelVolume, static_cast<float>(std::max(def.attackMs, 0)), r.index);
+        rememberBranch(r.index, def, i, slot);
       }
       break;
     case Kind::AmbienceLoop:
@@ -421,13 +564,14 @@ void Audio::event(const std::string& name) {
     case Kind::MusicFile:
       // Every fire restarts the file from 0 with a cut: the Mac runs "stop music" and then plays.
       if (!def.files.empty()) {
-        const Resource res = resourceAt(def, false, 0);
+        const Resource res = resourceAt(def, false, fileIndex(def));
         playMusicFile(res.primary, def.loop, 0, 0);
       }
       break;
     case Kind::Stop:
       if (def.stopGroup == StopGroup::Music) {
         log("[audio] " + name + " -> stop music");
+        cancelDueGroup(true, false);
         // UNKNOWN (AU s.11): whether Stop_Music fades or cuts. Default (design 9): fade over the playing clip's fade.
         if (mixer_.stopTrack(musicTrack_ == mixer_.current() ? musicFadeMs_ : 0.0f)) {
           musicIndex_ = -1;
@@ -441,13 +585,16 @@ void Audio::event(const std::string& name) {
         stopEnvironment();
       } else if (def.stopGroup == StopGroup::Sfx) {
         // Looping SFX are tagged with their event index. Oneshots are not, and play out.
+        // A hit that is still waiting on a delay or a later repeat has not started, so it is dropped.
         log("[audio] " + name + " -> stop sfx");
+        cancelDueGroup(false, true);
         const std::vector<EventDef>& all = table_.events();
         for (std::size_t i = 0; i < all.size(); ++i)
           if (all[i].group == Group::Sfx && all[i].kind == Kind::Loop) mixer_.release(static_cast<int>(i), 0);
       } else if (def.stopTarget >= 0) {
         const EventDef& target = table_.events()[static_cast<std::size_t>(def.stopTarget)];
         log("[audio] " + name + " -> stop " + target.name);
+        cancelDueName(target.name);
         mixer_.release(def.stopTarget, static_cast<float>(std::max(target.releaseMs, 0)));
       }
       break;
@@ -620,6 +767,7 @@ void Audio::update(double nowMs) {
   lastMs_ = nowMs;
   // Audio time stands still while CADI is paused, so sweeteners wait out a pause.
   if (!focusPaused_ && !gamePaused_) audioMs_ += dt;
+  if (!focusPaused_ && !gamePaused_) fireDue();
   if (envIndex_ >= 0 && sweetenerAt_ >= 0) {
     const EventDef& d = table_.events()[static_cast<std::size_t>(envIndex_)];
     // Volume spread of the Randomizer is inferred (AU s.10.6): gain = channelVolume x (1 - volvary x u).

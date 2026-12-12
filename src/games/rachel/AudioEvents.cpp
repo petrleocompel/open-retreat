@@ -1,5 +1,6 @@
 #include "games/rachel/AudioEvents.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cstdint>
 #include <cstdlib>
@@ -26,6 +27,22 @@ struct Node {
   // Arrangement timeline, in samples. -1 when the node does not state one.
   int64_t start = -1, end = -1;
   int fadeIn = -1, fadeOut = -1;  // MasterModeFadeTime / SourceModeFadeTime, ms
+  std::string caption;
+  bool immediate = false;
+  bool immediateSet = false;  // the Immediate element was present
+  int64_t intervalMin = -1, intervalMax = -1, repeatsMin = -1, repeatsMax = -1;
+};
+
+// What the walk found on the way to the sample. Mode windows pass a null graph and ignore this.
+struct Graph {
+  bool delay = false;
+  bool delayImmediate = true;
+  int delayMin = 0, delayMax = 0;
+  bool repeat = false;
+  bool repeatImmediate = true;
+  int repeatMin = 1, repeatMax = 1;
+  int gapMin = 0, gapMax = 0;
+  std::vector<std::string> branches;
 };
 
 std::string trim(std::string s) {
@@ -88,10 +105,53 @@ struct Sample {
   int64_t start = -1, end = -1;  // the loop box's place on the arrangement timeline
 };
 
+int msField(int64_t v, int fallback) { return v < 0 ? fallback : static_cast<int>(v); }
+
+void noteGraph(Graph& g, const std::unordered_map<std::string, std::vector<Node>>& by, const Node& n) {
+  if (n.type == "Repeater") {
+    const bool isDelay = lower(n.caption) == "delay";
+    if (isDelay && !g.delay) {
+      // Immediate=true: the interval is not a pre-roll (docs/re/audio.md, the Delay repeater).
+      // Immediate clear, or the element omitted: postpone by a draw in [IntervalMin, IntervalMax].
+      g.delay = true;
+      g.delayImmediate = n.immediateSet && n.immediate;
+      g.delayMin = msField(n.intervalMin, 0);
+      g.delayMax = msField(n.intervalMax, g.delayMin);
+      if (g.delayMax < g.delayMin) std::swap(g.delayMin, g.delayMax);
+    } else if (!isDelay && !g.repeat) {
+      // The plain repeater omits Immediate. The first hit is not held; the interval is the gap
+      // between later hits. Explicit Immediate=false holds the first hit for one gap.
+      g.repeat = true;
+      g.repeatImmediate = !n.immediateSet || n.immediate;
+      g.repeatMin = std::max(1, msField(n.repeatsMin, 1));
+      g.repeatMax = std::max(g.repeatMin, msField(n.repeatsMax, g.repeatMin));
+      g.gapMin = msField(n.intervalMin, 0);
+      g.gapMax = msField(n.intervalMax, g.gapMin);
+      if (g.gapMax < g.gapMin) std::swap(g.gapMin, g.gapMax);
+    }
+    return;
+  }
+  if (n.type != "RandomSelector" && n.type != "Randomizer") return;
+  if (!g.branches.empty()) return;
+  if (!n.sounds.empty()) {
+    g.branches = n.sounds;
+    return;
+  }
+  if (n.child.empty()) return;
+  const auto it = by.find(n.child);
+  if (it == by.end()) return;
+  for (const Node& child : it->second) {
+    if (child.sounds.empty()) continue;
+    g.branches = child.sounds;
+    return;
+  }
+}
+
 // Depth-first, SoundList order. A cue that is not a mode window plays the first sample.
 // A `*_mode_N` clip keeps every sample whose loop box overlaps that clip's window.
+// `graph` records the first Delay, the first plain Repeater and the first selector. Mode walks pass null.
 std::vector<Sample> walk(const std::unordered_map<std::string, std::vector<Node>>& by, const std::string& name,
-                         std::vector<std::string>& stack) {
+                         std::vector<std::string>& stack, Graph* graph) {
   if (name.empty()) return {};
   for (const std::string& s : stack)
     if (s == name) return {};
@@ -105,14 +165,15 @@ std::vector<Sample> walk(const std::unordered_map<std::string, std::vector<Node>
   const auto it = by.find(name);
   if (it != by.end()) {
     for (const Node& n : it->second) {
+      if (graph) noteGraph(*graph, by, n);
       if (const std::string file = sampleFile(n.resource); !file.empty()) add({file, n.loop, n.start, n.end});
       else if (const std::string url = sampleFile(n.url); !url.empty()) add({url, n.loop, n.start, n.end});
       else if (!n.resource.empty())
-        for (Sample& s : walk(by, n.resource, stack)) add(std::move(s));
+        for (Sample& s : walk(by, n.resource, stack, graph)) add(std::move(s));
       if (!n.child.empty())
-        for (Sample& s : walk(by, n.child, stack)) add(std::move(s));
+        for (Sample& s : walk(by, n.child, stack, graph)) add(std::move(s));
       for (const std::string& sound : n.sounds)
-        for (Sample& s : walk(by, sound, stack)) add(std::move(s));
+        for (Sample& s : walk(by, sound, stack, graph)) add(std::move(s));
     }
   }
   stack.pop_back();
@@ -206,6 +267,14 @@ std::unique_ptr<const audio::EventTable> cadiAudioEvents(const assets::AssetFS& 
     const int64_t fadeOut = numberField(set, "SourceModeFadeTime");
     n.fadeIn = fadeIn < 0 ? -1 : static_cast<int>(fadeIn);
     n.fadeOut = fadeOut < 0 ? -1 : static_cast<int>(fadeOut);
+    n.caption = field(set, "Caption");
+    const std::string immediate = field(set, "Immediate");
+    n.immediateSet = !immediate.empty();
+    n.immediate = lower(immediate) == "true";
+    n.intervalMin = numberField(set, "IntervalMin");
+    n.intervalMax = numberField(set, "IntervalMax");
+    n.repeatsMin = numberField(set, "RepeatsMin");
+    n.repeatsMax = numberField(set, "RepeatsMax");
     by[n.name].push_back(n);
     order.push_back(std::move(n));
   }
@@ -214,26 +283,66 @@ std::unique_ptr<const audio::EventTable> cadiAudioEvents(const assets::AssetFS& 
   std::vector<std::string> stack;
   std::vector<EventDef> events;
 
-  auto addPlay = [&](const std::string& name, Kind kind, Group group, const std::vector<Sample>& samples) {
+  auto addPlay = [&](const std::string& name, Kind kind, Group group, const std::vector<Sample>& samples, const Graph& g) {
     if (name.empty() || taken(events, name) || samples.empty() || !exists(samples[0].file)) return;
     Sample first = samples[0];
     first.loop = first.loop || kind == Kind::MusicFile || kind == Kind::Loop;
-    events.push_back(playEvent(name, kind, group, first));
+    EventDef ev = playEvent(name, kind, group, first);
+    if (g.delay) {
+      ev.delayMinMs = g.delayMin;
+      ev.delayMaxMs = g.delayMax;
+      ev.delayImmediate = g.delayImmediate;
+    }
+    if (g.repeat) {
+      ev.repeatsMin = g.repeatMin;
+      ev.repeatsMax = g.repeatMax;
+      ev.repeatGapMinMs = g.gapMin;
+      ev.repeatGapMaxMs = g.gapMax;
+      ev.repeatImmediate = g.repeatImmediate;
+    }
+    if (g.branches.size() > 1) {
+      std::vector<std::string> names;
+      std::vector<std::string> files;
+      for (const std::string& branch : g.branches) {
+        std::vector<std::string> sub;
+        const std::vector<Sample> got = walk(by, branch, sub, nullptr);
+        if (got.empty() || !exists(got[0].file)) continue;
+        names.push_back(branch);
+        files.push_back(got[0].file);
+      }
+      if (names.size() > 1) {
+        ev.branches = std::move(names);
+        ev.files.clear();
+        ev.fileRes.clear();
+        for (const std::string& file : files) {
+          ev.files.push_back(file);
+          ev.fileRes.push_back({"cadi/audio/" + file, {}});
+        }
+      } else if (names.size() == 1) {
+        ev.branches = std::move(names);
+      }
+    } else if (g.branches.size() == 1) {
+      ev.branches = g.branches;
+    }
+    events.push_back(std::move(ev));
   };
 
   for (const Node& n : order) {
     if (n.type == "MixerChannel" && n.parent == "New Mixer 2") {
-      const std::vector<Sample> samples = walk(by, n.name, stack);
+      Graph g;
+      const std::vector<Sample> samples = walk(by, n.name, stack, &g);
       const std::string lowName = lower(n.name);
       const bool loop = lowName.size() >= 5 && lowName.compare(lowName.size() - 5, 5, "_loop") == 0;
       bool sampleLoops = loop;
       for (const Sample& s : samples)
         if (s.loop) sampleLoops = true;
-      addPlay(n.name, sampleLoops ? Kind::Loop : Kind::Oneshot, Group::Sfx, samples);
+      addPlay(n.name, sampleLoops ? Kind::Loop : Kind::Oneshot, Group::Sfx, samples, g);
     } else if (n.type == "MixerChannel" && n.parent == "New Mixer 3") {
-      addPlay(n.name, Kind::MusicFile, Group::Music, walk(by, n.name, stack));
+      Graph g;
+      const std::vector<Sample> samples = walk(by, n.name, stack, &g);
+      addPlay(n.name, Kind::MusicFile, Group::Music, samples, g);
     } else if (n.type == "ArrangementClip") {
-      const std::vector<Sample> samples = walk(by, n.name, stack);
+      const std::vector<Sample> samples = walk(by, n.name, stack, nullptr);
       // A mode clip is a window on a shared arrangement. The stem that overlaps the window is the one
       // that mode plays; a window that covers two stems layers both. menu_music has no `_mode_` name and
       // stays the first sample, which is what M6 listens for.
@@ -247,7 +356,7 @@ std::unique_ptr<const audio::EventTable> cadiAudioEvents(const assets::AssetFS& 
         if (!taken(events, n.name) && !stems.empty())
           events.push_back(modeEvent(n.name, stems, n.fadeIn, n.fadeOut));
       } else {
-        addPlay(n.name, Kind::MusicFile, Group::Music, samples);
+        addPlay(n.name, Kind::MusicFile, Group::Music, samples, Graph{});
       }
     } else if (n.type == "Arrangement" && n.parent == "Events") {
       if (n.name == "Music Volume" || n.name == "Sfx Volume" || n.name == "Environments Volume") {
