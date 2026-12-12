@@ -1,9 +1,10 @@
 """Rachel's Retreat F4. Bamboo Island levels past level 1 load and can be won, winning opens
 the next dot, and winning level 10 (level09) opens the next retreat.
 
-Two launches. The first plays level00, level01 and level02 for real (no prefs cheat) and wins
-each. The second seeds levels 0-8 already won and plays level09, because a full ten-level day
-is longer than this check should sit through. M4's 420/3 score is still the level00 win here.
+Three launches. The first plays level00, level01 and level02 for real (no prefs cheat) and wins
+each. The second seeds levels 0-8 already won and only checks that level03-level08 start.
+The third uses the same seed and plays level09, because a full ten-level day is longer than
+this check should sit through. M4's 420/3 score is still the level00 win here.
 """
 import argparse
 import os
@@ -108,6 +109,25 @@ EARLY = boot_new() + [
 ], 14000, "l3-win.png") + [
     "dump", "screenshot map-after-l3.png",
 ]
+
+# Levels 4-9 (level03-level08) only have to start. Levels 0-8 are seeded won, so every Bamboo
+# dot is open. Each one hands off, then the menu button returns to the map for the next.
+LOAD_DOTS = [
+    (3, (89, 302), 130, 11),
+    (4, (137, 272), 155, 12),
+    (5, (193, 272), 150, 13),
+    (6, (241, 302), 155, 14),
+    (7, (269, 349), 185, 15),
+    (8, (269, 406), 160, 15),
+]
+LOADS = boot_returning()
+for index, dot, _day, _clients in LOAD_DOTS:
+    LOADS += [
+        click(dot), "expect-window prelevel 3000",
+        click(START), "wait 700", "dump",
+        "lua OnMainButtonDown()", "wait 400",
+        click(PLAY), "wait 700",
+    ]
 
 # Level 10. Levels 0-8 are already won in prefs. Clicks follow a schedule that finishes 13
 # clients for at least 5000 karma before the 200s day ends. Clients 9-12 share the last spot;
@@ -223,7 +243,7 @@ with tempfile.TemporaryDirectory(dir=out) as profile:
     for name in ("l1-win.png", "l2-win.png", "l3-win.png", "map-after-l3.png"):
         require((out / name).is_file() and (out / name).stat().st_size > 1000, "missing screenshot " + name, log)
 
-with tempfile.TemporaryDirectory(dir=out) as profile:
+def seed_through_level8(profile, copy_name):
     root = Path(profile)
     (root / "users.txt").write_text("choco3-users 1\ncurrent 0\nAvery\tAvery\n", encoding="utf-8")
     lines = ["_is_played\t1", "location00_is_played\t1", "endornot\t0",
@@ -233,7 +253,24 @@ with tempfile.TemporaryDirectory(dir=out) as profile:
     prefs_path = root / "profiles" / "Avery" / "prefs.txt"
     prefs_path.parent.mkdir(parents=True)
     prefs_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    (out / "seed-prefs.txt").write_text(prefs_path.read_text(encoding="utf-8"), encoding="utf-8")
+    if copy_name:
+        (out / copy_name).write_text(prefs_path.read_text(encoding="utf-8"), encoding="utf-8")
+
+
+with tempfile.TemporaryDirectory(dir=out) as profile:
+    seed_through_level8(profile, None)
+    text, log = run(profile, LOADS, "loads", 180)
+    no_errors(text, log)
+    require("locked location01" in text, "Tokyo was not locked while level 10 was still unwon", log)
+    for index, _dot, day, clients in LOAD_DOTS:
+        level = "level0%d" % index
+        require(text.count("[rachel] handoff location00 " + level) == 1, level + " did not hand off once", log)
+        require("[rachel] play location00 %s day=%d clients=%d " % (level, day, clients) in text,
+                level + " did not load its day and clients", log)
+        require("zones=configs/zone00.zxm" in text, level + " did not name the Bamboo zone", log)
+
+with tempfile.TemporaryDirectory(dir=out) as profile:
+    seed_through_level8(profile, "seed-prefs.txt")
     text, log = run(profile, FINALE, "finale", 360)
     no_errors(text, log)
     require("entername" not in text, "the seeded profile was asked for a name", log)
@@ -261,7 +298,7 @@ with tempfile.TemporaryDirectory(dir=out) as profile:
     require("locked location01" not in after, "Tokyo stayed locked after level 10", log)
     require("OnLevelDown location01level00 (Tokyo Rain)" in after, "Tokyo's first level did not open", log)
     require("[rachel] locked location01level00" not in after, "Tokyo's first level was rejected", log)
-    saved = (root / "profiles" / "Avery" / "prefs.txt").read_text(encoding="utf-8")
+    saved = (Path(profile) / "profiles" / "Avery" / "prefs.txt").read_text(encoding="utf-8")
     (out / "finale-prefs.txt").write_text(saved, encoding="utf-8")
     require("location00level09\t1" in saved.splitlines(), "level 10 was not saved", log)
     for name in ("l10-play.png", "l10-win.png", "map-next.png", "tokyo.png"):
