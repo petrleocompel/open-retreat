@@ -1591,6 +1591,10 @@ void SpaSim::start() {
   startedOnce_ = true;
   playing_ = true;
   time_ = 0;
+  // When a level locks hiring (allow_employ=0), start_count is the only roster (Roman L3 workers,
+  // Asian/Roman L1 assistants). Hireable days still start at 0 so Bamboo L1 keeps the 420/3 path.
+  if (!plan_.workerAllow && plan_.workerStart > 0) workers_ = plan_.workerStart;
+  if (!plan_.assistantAllow && plan_.assistantStart > 0) assistants_ = plan_.assistantStart;
   note("[rachel] clock started");
   if (plan_.workerCost || plan_.assistantCost || plan_.purse || plan_.workerAllow || plan_.assistantAllow ||
       plan_.workerMax || plan_.assistantMax || plan_.effectNirvanaBonus) {
@@ -1598,11 +1602,11 @@ void SpaSim::start() {
     std::snprintf(buf, sizeof buf,
                   "[rachel] staff worker cost=%d salary=%d time_salary=%d start=%d max=%d allow=%d "
                   "assistant cost=%d salary=%d time_salary=%d start=%d max=%d allow=%d purse=%d "
-                  "effect_nirvana_bonus=%d floor=0",
+                  "effect_nirvana_bonus=%d floor=0 roster=%d/%d",
                   plan_.workerCost, plan_.workerSalary, plan_.workerSalaryEvery, plan_.workerStart, plan_.workerMax,
                   plan_.workerAllow ? 1 : 0, plan_.assistantCost, plan_.assistantSalary, plan_.assistantSalaryEvery,
                   plan_.assistantStart, plan_.assistantMax, plan_.assistantAllow ? 1 : 0, purse_,
-                  plan_.effectNirvanaBonus);
+                  plan_.effectNirvanaBonus, workers_, assistants_);
     note(buf);
   }
   {
@@ -2128,6 +2132,11 @@ void SpaSim::tryAssign(int client, int station) {
   applyDrinkBonuses(static_cast<std::size_t>(client), station, extra, extraTime);
   r.serveLeft = s.clientTime + extraTime;
   r.award += base + extra;
+  // Mid-day tip into the location purse (karma stays on the award). Lets later retreats afford
+  // fixes when start manna is tight without changing Bamboo L1's 420 karma total.
+  if (s.intakeManna > 0) {
+    purse_ += s.intakeManna;
+  }
   seats_[static_cast<std::size_t>(station)][static_cast<std::size_t>(seat)] = client;
   selected_ = -1;
   applyFurnitureBonuses(static_cast<std::size_t>(client), station);

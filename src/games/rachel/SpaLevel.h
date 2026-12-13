@@ -190,8 +190,8 @@ struct SpaLevelPlan {
   int workerCost = 0;
   int workerSalary = 0;
   int workerSalaryEvery = 0;  // time_salary, seconds between salary deductions
-  // location <workmans start_count>. Config roster baseline only — not free hired floor staff.
-  // Rachel is a separate globals <rachel> element; putting start_count on the floor would change Bamboo L1's 420.
+  // location <workmans start_count>. Applied at day start only when workman allow_employ=0 (locked days).
+  // Hireable days start at 0 so Bamboo L1 keeps the 420/3 acceptance path.
   int workerStart = 0;
   int workerMax = 0;          // level workman max_count when the level sets it, else the location max
   bool workerAllow = false;   // level workman allow_employ
