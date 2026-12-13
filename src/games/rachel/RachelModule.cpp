@@ -244,6 +244,28 @@ void leaveToMap(ScriptContext& ctx) {
 
 void ignore(ScriptContext&) {}
 
+// TClient / TBody scene out_scripts (sidet sit-down, vstat stand-up, station enter). SpaSim owns
+// seating math; these only clear lua-errors and log for R16 parity harnesses.
+void sidetChairCompleted(ScriptContext& ctx, std::string clientId) {
+  ctx.log.write("[rachel] OnSidetChairCompleted " + clientId);
+}
+
+void vstatChairCompleted(ScriptContext& ctx, std::string clientId) {
+  ctx.log.write("[rachel] OnVstatChairCompleted " + clientId);
+}
+
+void enterClientToStation(ScriptContext& ctx, std::string stationId) {
+  ctx.log.write("[rachel] OnEnterClientToStation " + stationId);
+}
+
+void sidetCompleted(ScriptContext& ctx, std::string id) {
+  ctx.log.write("[rachel] OnSidetCompleted " + id);
+}
+
+void vstatCompleted(ScriptContext& ctx, std::string id) {
+  ctx.log.write("[rachel] OnVstatCompleted " + id);
+}
+
 bool sameText(ScriptContext&, const std::string& a, const std::string& b) { return a == b; }
 
 void queueLua(ScriptContext& ctx, const std::string& code) {
@@ -509,6 +531,11 @@ class RachelModule : public script::GameModule {
     script::bind<toNirvanaRoom>(L, ctx, "OnToNirvanaRoom");
     script::bind<exitFromNirvana>(L, ctx, "OnExitFromNirvana");
     script::bind<crystalClick>(L, ctx, "OnCrystalClick");
+    script::bind<sidetChairCompleted>(L, ctx, "OnSidetChairCompleted");
+    script::bind<vstatChairCompleted>(L, ctx, "OnVstatChairCompleted");
+    script::bind<enterClientToStation>(L, ctx, "OnEnterClientToStation");
+    script::bind<sidetCompleted>(L, ctx, "OnSidetCompleted");
+    script::bind<vstatCompleted>(L, ctx, "OnVstatCompleted");
     script::bind<winLevel>(L, ctx, "Win");
     script::bind<exitLevel>(L, ctx, "OnExit");
     script::bind<leaveToMap>(L, ctx, "OnExitToMap");
@@ -561,7 +588,33 @@ class RachelModule : public script::GameModule {
           "OnStationCompleted",
           "OnStationPlaceCompleted",
           "OnSubTaskComplited",
-          "OnTaskComplited"})
+          "OnTaskComplited",
+          // Sit/serve / panel chrome out_scripts (SpaSim keeps click authority; hitTest stays off).
+          "OnStartDrink",
+          "OnEndDrink",
+          "OnCompliteDeleteMask",
+          "OnEndMakeMask",
+          "OnCompliteEmotionSplash",
+          "OnBTRachelToClient",
+          "OnCompliteNirvanaEffect",
+          "OnShowLotus",
+          "OnStartWaitCrown",
+          "OnClientClick",
+          "OnCorruptClick",
+          "OnWhattodoClick",
+          "OnSmallClick",
+          "OnBigClick",
+          "OnSplashClick",
+          "OnAppearTrophyAward",
+          "OnDiappearTrophyAward",
+          "OnGuruAwardDisappeared",
+          "OnCompliteMultiplyEffect",
+          "OnCrystalActive",
+          "OnCrystalPassive",
+          "OnOut0FromPlace",
+          "OnOut1FromPlace",
+          "OnShowdStarEffect",
+          "OnTimeTutorialTips"})
       script::bind<ignore>(L, ctx, name);
   }
 

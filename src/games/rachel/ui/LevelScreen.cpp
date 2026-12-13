@@ -60,20 +60,39 @@ SceneObject* childOf(SceneObject& parent, std::string_view id) {
 }
 
 // Quiet chrome on a TClient so SpaSim keeps click authority (no OnClientClick / dead panel targets).
+// Visibility of wish/trauma icons is restored by syncClientChrome; hitTest stays off.
 void disarmClientChrome(SceneObject& client) {
   client.hitTest = false;
   for (const auto& c : client.children()) {
     c->hitTest = false;
     if (c->id() == "body") {
       for (const auto& gc : c->children()) gc->hitTest = false;
-    } else if (c->id() == "panel" || c->id() == "indicator" || c->id() == "prog0" || c->id() == "contour" ||
+    } else if (c->id() == "panel") {
+      c->hitTest = false;
+      for (const auto& gc : c->children()) gc->hitTest = false;
+    } else if (c->id() == "indicator" || c->id() == "prog0" || c->id() == "contour" ||
                c->id() == "waiting_timer" || c->id() == "purple_timer" || c->id() == "help" || c->id() == "corrupt" ||
                c->id() == "whattodo" || c->id() == "small" || c->id() == "big" || c->id() == "splash" ||
                c->id() == "emotion" || c->id() == "subsystem" || c->id() == "effect_nirvana_icon" ||
                c->id() == "effect_nirvana_icon1") {
-      c->visible = false;
+      c->hitTest = false;
     }
   }
+}
+
+void hideChromeChild(SceneObject* obj) {
+  if (!obj) return;
+  obj->visible = false;
+  obj->hitTest = false;
+}
+
+// Map SpaSim sprite kinds onto retail TClientPanel icon objects (still non-interactive).
+const char* chromeIconId(const std::string& kind) {
+  if (kind == "trauma_easy" || kind == "trauma_hard") return "big";
+  if (kind == "wish" || kind == "question") return "whattodo";
+  if (kind == "sleep") return "small";
+  if (kind == "personal_nirvana") return "effect_nirvana_icon";
+  return nullptr;
 }
 
 std::string walkBodyState(float dirX, float dirY) {
@@ -301,12 +320,67 @@ void LevelScreen::noteSprite() {
       (w.archetype.empty() ? std::string("?") : w.archetype));
 }
 
+void LevelScreen::syncClientChrome(SceneObject& client, int index, const std::string& kind, bool sittingSidet) {
+  Scene* level = scene();
+  if (!level) return;
+  SceneObject* panel = childOf(client, "panel");
+  if (!panel) return;
+
+  const char* iconIds[] = {"whattodo", "big", "small", "corrupt", "indicator", "effect_nirvana_icon", "help",
+                           "splash", "prog0", "waiting_timer", "purple_timer"};
+  for (const char* id : iconIds) hideChromeChild(childOf(*panel, id));
+  // Contour / emotion stay quiet; panel itself carries sit offset + icon children.
+  hideChromeChild(childOf(client, "contour"));
+  hideChromeChild(childOf(client, "emotion"));
+  hideChromeChild(childOf(client, "subsystem"));
+
+  const std::string wantPanel = sittingSidet ? "sidet" : (kind.empty() ? "invisible" : "visible");
+  if (panel->stateId() != wantPanel && panel->doc().state(wantPanel)) level->setState(*panel, wantPanel);
+  // sidet/visible states may omit v=; force visibility from the chrome kind we want.
+  panel->visible = wantPanel != "invisible";
+  panel->hitTest = false;
+
+  if (kind.empty()) {
+    if (static_cast<std::size_t>(index) < clientChromeKinds_.size()) clientChromeKinds_[static_cast<std::size_t>(index)].clear();
+    return;
+  }
+
+  const char* iconId = chromeIconId(kind);
+  SceneObject* icon = iconId ? childOf(*panel, iconId) : nullptr;
+  if (!icon) {
+    if (static_cast<std::size_t>(index) < clientChromeKinds_.size()) clientChromeKinds_[static_cast<std::size_t>(index)] = kind;
+    return;
+  }
+
+  const bool kindChanged =
+      static_cast<std::size_t>(index) >= clientChromeKinds_.size() ||
+      clientChromeKinds_[static_cast<std::size_t>(index)] != kind;
+  if (kindChanged) {
+    // Retail icons chain visible → visible1 → visible2; force the entry state once per kind.
+    if (icon->doc().state("visible")) level->setState(*icon, "visible");
+    else if (icon->doc().state("show")) level->setState(*icon, "show");
+    else {
+      icon->visible = true;
+    }
+    if (static_cast<std::size_t>(index) < clientChromeKinds_.size())
+      clientChromeKinds_[static_cast<std::size_t>(index)] = kind;
+    char buf[128];
+    std::snprintf(buf, sizeof buf, "[rachel] tclient chrome client %d kind=%s icon=%s", index, kind.c_str(),
+                  iconId ? iconId : "?");
+    log(buf);
+  } else if (!icon->visible) {
+    icon->visible = true;
+  }
+  icon->hitTest = false;
+}
+
 void LevelScreen::syncClients() {
   Scene* level = scene();
   if (!level || !sim_) return;
   if (!clientsArmed_) {
     clientsArmed_ = true;
     clientArchetypes_.clear();
+    clientChromeKinds_.clear();
     for (int i = 0;; ++i) {
       SceneObject* client = level->find("client" + std::to_string(i));
       if (!client) break;
@@ -314,7 +388,13 @@ void LevelScreen::syncClients() {
       client->alpha = 1;
       disarmClientChrome(*client);
       clientArchetypes_.push_back({});
+      clientChromeKinds_.push_back({});
     }
+  }
+  std::vector<std::string> spriteKind(clientArchetypes_.size());
+  for (const SpaSim::ClientSprite& sp : sim_->sprites()) {
+    if (sp.index >= 0 && static_cast<std::size_t>(sp.index) < spriteKind.size())
+      spriteKind[static_cast<std::size_t>(sp.index)] = sp.kind;
   }
   std::vector<char> seen(clientArchetypes_.size(), 0);
   for (const SpaSim::SpaWalker& w : sim_->walkers()) {
@@ -339,38 +419,54 @@ void LevelScreen::syncClients() {
     client->visible = true;
     client->alpha = 1;
     disarmClientChrome(*client);
-    if (!body) continue;
-    body->visible = true;
-    body->alpha = 1;
-    body->hitTest = false;
-    const std::string want = pickBodyState(*body, w);
-    if (want.empty()) continue;
-    const std::string& cur = body->stateId();
-    const bool inFamily =
-        cur == want ||
-        (want == "normal_ex" && cur.rfind("normal_ex", 0) == 0) ||
-        (want == "normal_w" && (cur.rfind("normal_w", 0) == 0 || cur.rfind("emotions_", 0) == 0)) ||
-        (want == "in_r4p0" && (cur == "pre_in_r4" || cur == "pre_in_r4_1" || cur.rfind("in_r4", 0) == 0));
-    if (!inFamily) {
-      if (level->setState(*body, want)) {
-        char buf[160];
-        std::snprintf(buf, sizeof buf, "[rachel] tclient client %d phase=%s body=%s%s%s", w.index, w.phase.c_str(),
-                      want.c_str(), w.station.empty() ? "" : " station=", w.station.empty() ? "" : w.station.c_str());
-        log(buf);
+    bool sittingSidet = false;
+    if (body) {
+      body->visible = true;
+      body->alpha = 1;
+      body->hitTest = false;
+      const std::string want = pickBodyState(*body, w);
+      if (!want.empty()) {
+        const std::string& cur = body->stateId();
+        const bool inFamily =
+            cur == want ||
+            (want == "normal_ex" && cur.rfind("normal_ex", 0) == 0) ||
+            (want == "normal_w" && (cur.rfind("normal_w", 0) == 0 || cur.rfind("emotions_", 0) == 0)) ||
+            (want == "in_r4p0" && (cur == "pre_in_r4" || cur == "pre_in_r4_1" || cur.rfind("in_r4", 0) == 0)) ||
+            (want == "sidet" && (cur == "sidet" || cur.rfind("sidet_", 0) == 0 || cur.rfind("emotion_", 0) == 0));
+        if (!inFamily) {
+          if (level->setState(*body, want)) {
+            char buf[160];
+            std::snprintf(buf, sizeof buf, "[rachel] tclient client %d phase=%s body=%s%s%s", w.index, w.phase.c_str(),
+                          want.c_str(), w.station.empty() ? "" : " station=",
+                          w.station.empty() ? "" : w.station.c_str());
+            log(buf);
+          }
+        }
+        const std::string& after = body->stateId();
+        sittingSidet = (w.phase == "serving" || w.phase == "ready") &&
+                       (after == "sidet" || after.rfind("sidet_", 0) == 0 || want == "sidet");
       }
     }
+    syncClientChrome(*client, w.index, spriteKind[static_cast<std::size_t>(w.index)], sittingSidet);
   }
   for (std::size_t i = 0; i < seen.size(); ++i) {
     if (seen[i]) continue;
     if (SceneObject* client = level->find("client" + std::to_string(i))) client->visible = false;
+    if (i < clientChromeKinds_.size()) clientChromeKinds_[i].clear();
   }
 }
 
 void LevelScreen::drawClients(gfx::Renderer& r, gfx::PointF origin, float alpha) const {
   Scene* level = scene();
   if (!level || !sim_ || alpha <= 0) return;
-  // Clients are TClient/TBody scene objects (R12). Overlay markers stay for drinks / trauma / wishes.
+  // Prefer TClientPanel icons (R16). Colored dots remain only when the matching icon object is missing.
   for (const SpaSim::ClientSprite& sp : sim_->sprites()) {
+    if (chromeIconId(sp.kind)) {
+      SceneObject* client = level->find("client" + std::to_string(sp.index));
+      SceneObject* panel = client ? childOf(*client, "panel") : nullptr;
+      SceneObject* icon = panel ? childOf(*panel, chromeIconId(sp.kind)) : nullptr;
+      if (icon) continue;  // scene chrome draws the marker
+    }
     const gfx::PointF at{origin.x + sp.x, origin.y + sp.y};
     gfx::ColorF color{0.95f, 0.85f, 0.2f, alpha};
     if (sp.kind == "trauma_easy") color = {0.95f, 0.55f, 0.15f, alpha};

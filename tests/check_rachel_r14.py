@@ -119,14 +119,10 @@ def require(ok, message, log):
 
 
 def forbid_errors(text, log):
-    # OnSidetChairCompleted is a TClient scene callback not bound yet (R16 residual); ignore only that.
-    cleaned = "\n".join(
-        line for line in text.splitlines()
-        if "OnSidetChairCompleted" not in line)
     for bad in ("[lua-error]", "[native-error]", "[engine-error]", "Main died", "[unimplemented",
                 "is made late", "is not in the assets", "#####",
                 "[audio] unknown event", "[audio] rejected", "[audio] missing file"):
-        require(bad not in cleaned, bad, log)
+        require(bad not in text, bad, log)
 
 
 def boot_to_map():

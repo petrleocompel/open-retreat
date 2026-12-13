@@ -47,14 +47,11 @@ def require(ok, message, log):
 
 
 def forbid_errors(text, log):
-    cleaned = "\n".join(
-        line for line in text.splitlines()
-        if "OnSidetChairCompleted" not in line)
     for bad in ("[lua-error]", "[native-error]", "[engine-error]", "Main died", "[unimplemented",
                 "is made late", "is not in the assets", "#####",
                 "[audio] unknown event", "[audio] rejected", "[audio] missing file",
                 "cannot stream", "cannot decode", "not started", "stop music not done"):
-        require(bad not in cleaned, bad, log)
+        require(bad not in text, bad, log)
 
 
 # Mix probe: start Bamboo, verify envelope on the bed, post volume + exclusive switch, return to map.

@@ -79,6 +79,7 @@ class LevelScreen : public SceneScreen {
   void registerPlatforms();
   void drawClients(gfx::Renderer& r, gfx::PointF origin, float alpha) const;
   void syncClients();
+  void syncClientChrome(SceneObject& client, int index, const std::string& kind, bool sittingSidet);
   void noteSprite();
   void refreshHud();
   void syncGongAndFinish();
@@ -117,6 +118,7 @@ class LevelScreen : public SceneScreen {
   bool spriteNoted_ = false;
   bool clientsArmed_ = false;
   std::vector<std::string> clientArchetypes_;  // body pack applied per clientN
+  std::vector<std::string> clientChromeKinds_;  // last wish/trauma chrome kind per clientN
   std::string dialogScript_;
   GuruAward award_;
   std::unique_ptr<ParticleRuntime> particles_;
