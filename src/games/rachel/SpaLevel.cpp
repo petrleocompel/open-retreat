@@ -1225,6 +1225,22 @@ void SpaSim::cue(const std::string& name) {
   if (cue_) cue_(name);
 }
 
+int SpaSim::currentRangeMode() const {
+  if (plan_.musicFamily.empty() || plan_.goals.clients <= 0) return 1;
+  const int percent =
+      static_cast<int>(static_cast<double>(nirvana_) * 100.0 / static_cast<double>(plan_.goals.clients));
+  if (percent >= plan_.musicRange2) return 3;
+  if (percent >= plan_.musicRange1) return 2;
+  return 1;
+}
+
+bool SpaSim::roomMusicSharesSpa() const {
+  // Bamboo's spa bed already uses the Nirvana arrangement, so occupancy steps advance that bed in-play.
+  return plan_.musicFamily == "nirvana";
+}
+
+bool SpaSim::roomMusicActive() const { return roomMusicSharesSpa() || roomMusicLive_; }
+
 void SpaSim::syncMusic() {
   if (!playing_ || stopped_ || end_ != SpaEnd::None) return;
   int rangeMode = 1;
@@ -1248,10 +1264,26 @@ void SpaSim::syncMusic() {
   postRoomMode(rangeMode);
 }
 
-void SpaSim::postRoomMode(int rangeMode) {
-  if (roomMode_ <= rangeMode || roomMode_ <= roomPostedMode_) return;
+void SpaSim::postRoomMode(int rangeMode, bool force) {
+  if (roomMode_ <= rangeMode) return;
+  if (!force && roomMode_ <= roomPostedMode_) return;
+  // Tokyo / New Age / Asian / Roman keep their spa family on the music channel until the Nirvana Room
+  // overlay opens. Only Bamboo (musicFamily nirvana) lets occupancy advance the bed during spa play.
+  if (!roomMusicActive()) return;
   roomPostedMode_ = roomMode_;
-  cue("nirvana_mode_" + std::to_string(roomMode_));
+  const std::string event = "nirvana_mode_" + std::to_string(roomMode_);
+  note("[rachel] nirvana_room music " + event);
+  cue(event);
+}
+
+void SpaSim::restoreSpaMusic() {
+  // Leaving the Nirvana Room returns non-Bamboo retreats to the location arrangement for the current band.
+  if (roomMusicSharesSpa() || plan_.musicFamily.empty()) return;
+  int band = musicBand_;
+  if (band < 0) band = currentRangeMode() - 1;
+  const std::string event = plan_.musicFamily + "_mode_" + std::to_string(band + 1);
+  note("[rachel] music_restore " + event);
+  cue(event);
 }
 
 void SpaSim::ensureRoomSim() {
@@ -1336,8 +1368,11 @@ void SpaSim::onToNirvanaRoom() {
     return;
   }
   room_->open();
+  roomMusicLive_ = true;
   note("[rachel] OnToNirvanaRoom seats=" + std::to_string(room_->seated()) + "/" +
        std::to_string(plan_.nirvanaSeats.size()) + " satisfied=" + std::to_string(room_->satisfiedCount()));
+  // Non-Bamboo spas deferred occupancy cues; force the room arrangement now that the overlay is open.
+  postRoomMode(currentRangeMode(), true);
 }
 
 void SpaSim::onSkipNirvana() {
@@ -1350,6 +1385,8 @@ void SpaSim::onSkipNirvana() {
   const bool award = room_->skip();
   note("[rachel] OnSkipNirvana");
   if (award) awardRoomBonus("skip");
+  roomMusicLive_ = false;
+  restoreSpaMusic();
 }
 
 void SpaSim::onExitFromNirvana() {
@@ -1366,6 +1403,8 @@ void SpaSim::onExitFromNirvana() {
   } else {
     note("[rachel] OnExitFromNirvana");
   }
+  roomMusicLive_ = false;
+  restoreSpaMusic();
 }
 
 bool SpaSim::onCushionClick(const std::string& seatId) {
@@ -1658,6 +1697,7 @@ void SpaSim::retry() {
   nirvana_ = 0;
   roomSeated_ = 0;
   roomMode_ = 0;
+  roomMusicLive_ = false;
   workers_ = 0;
   assistants_ = 0;
   workerEpoch_ = 0;

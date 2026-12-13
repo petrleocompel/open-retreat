@@ -33,6 +33,8 @@ BAMBOO = (90, 453)
 START = (400, 470)
 C0, C1, C2 = (382, 230), (410, 244), (437, 260)
 R4, R2 = (508, 247), (28, 127)
+GONG = (86, 130)
+FINISH = (761, 60)
 WIN_OK = (380, 437)
 
 
@@ -66,11 +68,15 @@ play = [
     "wait 1500", "click 738 575", "wait 400",
     click(BAMBOO), "expect-window prelevel 3000",
     click(START), "wait 800",
-    # Three services, the same seats as the M6 win. The first depart crosses music_range_1.
+    # Three services + solo gongs (same seats as M6/D2). Ready clients must be sent for music_range.
     "wait 3000", click(C0), click(R4),
-    "wait 14000", click(C1), click(R2),
+    "wait 11000", click(GONG),
+    "wait 3000", click(C1), click(R2),
     "wait 6000", click(C2), click(R2), click(R4),
-    "wait 12000", "expect-window result_level 8000", "dump", "screenshot win.png",
+    "wait 5000", click(GONG),
+    "wait 8000", click(GONG),
+    "wait 500", click(FINISH),
+    "wait 500", "expect-window result_level 8000", "dump", "screenshot win.png",
     click(WIN_OK), "wait 800", "dump", "screenshot map.png",
 ]
 play_log = out / "play.log"

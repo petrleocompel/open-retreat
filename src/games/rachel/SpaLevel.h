@@ -369,8 +369,9 @@ std::optional<SpaSnapshot> readSpaSnapshot(std::string_view text);
 class SpaSim {
  public:
   // `cue` receives a SoundEvent name when a client is seated (`client_place`) or finishes (`client_finish`),
-  // and a `*_mode_N` name when the nirvana count enters a higher music_range band. A finished client who
-  // takes a nirvana-room seat can also post nirvana_mode_4 .. nirvana_mode_7 when that step is higher.
+  // and a `*_mode_N` name when the nirvana count enters a higher music_range band (family from the location).
+  // Nirvana Room occupancy posts `nirvana_mode_N` when the step is above the range mode: during spa play only
+  // if the location already uses the Nirvana arrangement (Bamboo); otherwise only while the room overlay is open.
   SpaSim(SpaLevelPlan plan, std::function<void(const std::string&)> log,
          std::function<void(const std::string&)> cue = {},
          std::function<void(const SpaStation&)> onStationReady = {},
@@ -594,7 +595,11 @@ class SpaSim {
   static const char* traumaHelpName(TraumaHelp help);
   void applyLossNirvana(std::size_t client);
   void enterNirvanaRoom(std::size_t client);
-  void postRoomMode(int rangeMode);
+  int currentRangeMode() const;
+  bool roomMusicSharesSpa() const;
+  bool roomMusicActive() const;
+  void postRoomMode(int rangeMode, bool force = false);
+  void restoreSpaMusic();
   void rebuildNirvanaRoom();
   void ensureRoomSim();
   void awardRoomBonus(const char* how);
@@ -658,6 +663,7 @@ class SpaSim {
   int roomSeated_ = 0;      // finished clients sitting in the nirvana room
   int roomMode_ = 0;        // mode the current occupancy maps to, or 0 when the room is empty
   int roomPostedMode_ = 0;  // highest nirvana_mode_N the room has posted; retry does not play a lower one
+  bool roomMusicLive_ = false;  // Nirvana Room overlay open: non-Bamboo spa may post nirvana_mode
   NirvanaMusicVector roomVector_{};
   bool roomVectorPicked_ = false;
   std::optional<NirvanaRoomSim> room_;

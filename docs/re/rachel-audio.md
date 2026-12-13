@@ -92,9 +92,17 @@ Headless `--seed 1` picks low-band index 1 → `2,5,7`. The EXE's index is
 `trunc((unsettled / occupied) * length)` and it posts only when that index rises. This port advances one vector
 entry per finished client instead (clamped to the vector). On `2,5,7` that is modes 2, then 5, then 7.
 The log is
-`[rachel] nirvana_room step=N/7 seats=<filled>/<cap> vector=<list>`. `SpaSim::syncMusic` posts `nirvana_mode_N`
-only when N is above the `music_range` mode for the current nirvana percent, and a retry does not post a lower
-step. On Bamboo level 1 the room has 10 seats; with seed 1 the low vector is `2,5,7`, so three finished clients
+`[rachel] nirvana_room step=N/7 seats=<filled>/<cap> vector=<list>`. Occupancy may also log
+`[rachel] nirvana_room music nirvana_mode_N` when that cue is posted. `SpaSim::syncMusic` posts
+`nirvana_mode_N` only when N is above the `music_range` mode for the current nirvana percent, and a retry
+does not post a lower step.
+
+Bamboo (`musicFamily` `nirvana`) shares the Nirvana arrangement with the spa bed, so occupancy advances
+`nirvana_mode_N` during play. Tokyo, New Age, Asian and Roman keep their spa family (`tokyo_mode_N`,
+`new_age_mode_N`, `indian_mode_N`, `roman_mode_N`) while clients sit; opening the Nirvana Room overlay
+(`OnToNirvanaRoom`) posts the current `nirvana_mode_N`, and leaving (`OnExitFromNirvana` / `OnSkipNirvana`)
+logs `[rachel] music_restore <family>_mode_N` and returns to the location arrangement for the current band.
+On Bamboo level 1 the room has 10 seats; with seed 1 the low vector is `2,5,7`, so three finished clients
 log steps 2, 5 and 7 and the bed moves to `nirvana_mode_5` then `nirvana_mode_7` after the range has logged
 modes 1–3. An unserved leave applies the archetype `loss_nirvana` tip. R7 draws occupied cushions from
 `locationXXnir.sxm`.

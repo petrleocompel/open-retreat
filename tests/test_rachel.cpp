@@ -1104,6 +1104,67 @@ TEST_CASE("rachel spa: nirvana count crosses music_range and posts the next mode
   CHECK(cues.size() == posted);
 }
 
+TEST_CASE("rachel spa: Tokyo keeps tokyo_mode during spa; Nirvana Room posts nirvana_mode then restores") {
+  games::rachel::SpaLevelPlan plan;
+  plan.goals.clients = 3;
+  plan.goals.karma = 100000;
+  plan.daySeconds = 100;
+  plan.musicFamily = "tokyo";
+  plan.musicRange1 = 25;
+  plan.musicRange2 = 50;
+  plan.nirvanaMusicMedium = 10;
+  plan.nirvanaMusicLong = 20;
+  plan.effectNirvanaBonus = 100;
+  for (int i = 0; i < 3; ++i) plan.clients.push_back({0, 20, {"R4"}, {}});
+  plan.stations.push_back({"R4", 5, 1, 10});
+  plan.waiting = {{10, 10}, {40, 10}, {70, 10}};
+  for (int i = 0; i < 10; ++i) plan.nirvanaSeats.push_back({});
+  armOneServiceLoop(plan);
+
+  script::Rng rng(1);
+  std::vector<std::string> lines, cues;
+  games::rachel::SpaSim sim(
+      plan, [&](const std::string& line) { lines.push_back(line); },
+      [&](const std::string& name) { cues.push_back(name); }, {}, {}, &rng);
+  sim.placeStation("R4", 100, 100);
+  sim.start();
+  sim.syncMusic();
+  CHECK(std::find(cues.begin(), cues.end(), "tokyo_mode_1") != cues.end());
+  CHECK(std::find(cues.begin(), cues.end(), "nirvana_mode_1") == cues.end());
+
+  const float spots[3] = {10, 40, 70};
+  for (float spot : spots) {
+    sim.tick(0.05);
+    CHECK(sim.press(spot, 10));
+    CHECK(sim.press(100, 100));
+    sim.tick(1);
+  }
+  CHECK(sim.nirvana() == 3);
+  // Occupancy advanced (seed 1 → 2,5,7) but the spa bed stayed on the Tokyo family.
+  bool step7 = false;
+  for (const std::string& line : lines)
+    step7 = step7 || line.find("[rachel] nirvana_room step=7/7") != std::string::npos;
+  CHECK(step7);
+  CHECK(std::find(cues.begin(), cues.end(), "tokyo_mode_2") != cues.end());
+  CHECK(std::find(cues.begin(), cues.end(), "tokyo_mode_3") != cues.end());
+  CHECK(std::find(cues.begin(), cues.end(), "nirvana_mode_5") == cues.end());
+  CHECK(std::find(cues.begin(), cues.end(), "nirvana_mode_7") == cues.end());
+
+  sim.onToNirvanaRoom();
+  CHECK(std::find(cues.begin(), cues.end(), "nirvana_mode_7") != cues.end());
+  bool roomMusic = false;
+  for (const std::string& line : lines)
+    roomMusic = roomMusic || line.find("[rachel] nirvana_room music nirvana_mode_7") != std::string::npos;
+  CHECK(roomMusic);
+
+  sim.onExitFromNirvana();
+  CHECK(std::find(cues.begin(), cues.end(), "tokyo_mode_3") != cues.end());
+  bool restored = false;
+  for (const std::string& line : lines)
+    restored = restored || line.find("[rachel] music_restore tokyo_mode_3") != std::string::npos;
+  CHECK(restored);
+}
+
 TEST_CASE("rachel spa: incorrect station, not_type, trauma and drinks change patience and karma") {
   const char* xml =
       "<configs><globals>"
