@@ -2503,6 +2503,7 @@ std::vector<SpaSim::SpaWalker> SpaSim::walkers() const {
     w.trauma = r.traumaHelp == TraumaHelp::Needs || r.traumaHelp == TraumaHelp::Helping ||
                (r.traumaApplied && r.phase == Phase::Waiting &&
                 (traumaPeak(plan_.clients[i].easyTrauma) > 0 || traumaPeak(plan_.clients[i].hardTrauma) > 0));
+    w.soothed = r.soothed;
     out.push_back(std::move(w));
   }
   return out;

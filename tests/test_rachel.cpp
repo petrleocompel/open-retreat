@@ -1755,7 +1755,8 @@ TEST_CASE("rachel spa: a hired worker builds soothers and an assistant adds ment
     for (const std::string& line : lines) {
       hireW = hireW || line.find("[rachel] worker hire cost=450 salary=6 time_salary=60 roster=1/3 purse=3550") != std::string::npos;
       hireA = hireA || line.find("[rachel] assistant hire cost=450 salary=6 time_salary=60 roster=1/3 purse=3100") != std::string::npos;
-      soother = soother || line.find("[rachel] soother client 0 station R4 cost=240 purse=2860 particles=particles/client_soothers.lua effect_nirvana +1 sooters_station +15 building=task_build_soothers") != std::string::npos;
+      // 3100 after hires + R4 intake_manna (12) − sooters_cost (240) = 2872 (R9 mid-day purse tips).
+      soother = soother || line.find("[rachel] soother client 0 station R4 cost=240 purse=2872 particles=particles/client_soothers.lua effect_nirvana +1 sooters_station +15 building=task_build_soothers") != std::string::npos;
       assist = assist || line.find("[rachel] worker assist client 0 station R4 karma +1") != std::string::npos;
       mentor = mentor || line.find("[rachel] assistant mentoting client 0 station R4 karma +1") != std::string::npos;
       depart = depart || line.find("[rachel] depart client 0 station R4 karma +123 = 123 nirvana 1/3") != std::string::npos;

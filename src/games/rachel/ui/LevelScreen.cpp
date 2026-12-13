@@ -201,6 +201,7 @@ bool LevelScreen::open(const std::string& configXml, const std::string& location
       [this](const std::string& name) { playSound(name); },
       [this](const SpaStation& s) { revealStation(s); },
       [this](int cell, float, float) { revealPlatform(cell); }, &ctx_.rng);
+  particles_ = std::make_unique<ParticleRuntime>(ctx_);
   registerPlatforms();
   loadOrSeedRetreat();
   showStations();
@@ -392,6 +393,8 @@ void LevelScreen::refreshHud() {
 
 void LevelScreen::retry() {
   if (!sim_) return;
+  // SpaSim only resets after a resolved day (fail/win). Mid-day OnRetry is ignored — leave particles alone.
+  if (sim_->end() == SpaEnd::None) return;
   wantDialog_ = false;
   dialogFilled_ = false;
   spriteNoted_ = false;
@@ -399,6 +402,7 @@ void LevelScreen::retry() {
   clientArchetypes_.clear();
   award_ = {};
   snapshotCleared_ = false;
+  clearParticles();
   sim_->retry();
   if (Scene* level = scene()) {
     for (const SpaStationKind& k : plan_.catalog) {
@@ -413,6 +417,7 @@ void LevelScreen::retry() {
 
 void LevelScreen::stop() {
   wantDialog_ = false;
+  clearParticles();
   if (sim_ && sim_->resumable() && !snapshotCleared_) persist(true);
   if (sim_) sim_->stop();
 }
@@ -501,10 +506,25 @@ int LevelScreen::karma() const { return sim_ ? sim_->karma() : 0; }
 
 std::string LevelScreen::summary() const {
   if (!sim_) return {};
-  char buf[80];
-  std::snprintf(buf, sizeof buf, " karma=%d/%d nirvana=%d/%d", sim_->karma(), plan_.goals.karma, sim_->nirvana(),
-                plan_.goals.clients);
+  char buf[120];
+  const int parts = particles_ ? particles_->activeCount() : 0;
+  std::snprintf(buf, sizeof buf, " karma=%d/%d nirvana=%d/%d particles=%d", sim_->karma(), plan_.goals.karma,
+                sim_->nirvana(), plan_.goals.clients, parts);
   return buf;
+}
+
+void LevelScreen::syncParticles() {
+  if (!sim_ || !particles_) return;
+  for (const SpaSim::SpaWalker& w : sim_->walkers()) {
+    if (w.soothed) {
+      particles_->spawnSoother(w.index, w.x, w.y);
+      particles_->followClient(w.index, w.x, w.y);
+    }
+  }
+}
+
+void LevelScreen::clearParticles() {
+  if (particles_) particles_->clear();
 }
 
 void LevelScreen::syncGongAndFinish() {
@@ -817,12 +837,14 @@ void LevelScreen::update(double nowMs) {
     sim_->tick(dtMs / 1000.0);
     refreshHud();
     syncClients();
+    syncParticles();
     noteSprite();
     syncGongAndFinish();
   } else if (sim_) {
     // Mid-day Continue / paused restore still needs visible TClient poses.
     syncClients();
   }
+  if (particles_ && dtMs > 0) particles_->update(dtMs / 1000.0);
   if (sim_ && sim_->end() != SpaEnd::None) clearSnapshot();
   else if (sim_ && sim_->resumable()) persist(false);
   if (sim_)
@@ -833,6 +855,7 @@ void LevelScreen::update(double nowMs) {
 void LevelScreen::draw(gfx::Renderer& r, gfx::PointF origin, float alpha) const {
   SceneScreen::draw(r, origin, alpha);
   drawClients(r, origin, alpha);
+  if (particles_) particles_->draw(r, origin, alpha);
   if (gui_) gui_->draw(r, origin, alpha);
   if (nir_ && nirVisible_) nir_->draw(r, origin, alpha);
 }

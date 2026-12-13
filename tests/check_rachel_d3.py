@@ -23,6 +23,7 @@ out.mkdir(parents=True, exist_ok=True)
 
 BAMBOO = (90, 453)
 START = (400, 470)
+GONG = (86, 130)
 # configs/zone00.zxm <workman pos="176,106, ...">. The first click hires a worker, the second an assistant.
 WORKER = (176, 106)
 
@@ -41,7 +42,9 @@ steps = [
     click(START), "wait 800",
     # Client 0 arrives at 2s and wants only R4. Nobody clicks the client: the worker seats them.
     "wait 3000", click(WORKER), click(WORKER),
-    "wait 14000", "dump", "screenshot staff.png",
+    # Service is 10s; R2 remainder_gong is 15s — gong once Ready so depart lands inside this check.
+    "wait 12000", click(GONG),
+    "wait 3000", "dump", "screenshot staff.png",
 ]
 script = out / "staff.script"
 log = out / "staff.log"
@@ -73,7 +76,8 @@ require("[rachel] worker hire cost=450 salary=6 time_salary=60 roster=1/3 purse=
         "the worker was not hired")
 require("[rachel] assistant hire cost=450 salary=6 time_salary=60 roster=1/3 purse=3100" in text,
         "the assistant was not hired")
-require("[rachel] soother client 0 station R4 cost=240 purse=2860 "
+# Purse after hires (3100) + R4 intake_manna tip on seat (12) − sooters_cost (240) = 2872 (R9 mid-day tips).
+require("[rachel] soother client 0 station R4 cost=240 purse=2872 "
         "particles=particles/client_soothers.lua effect_nirvana +1 sooters_station +15 "
         "building=task_build_soothers" in text,
         "soothers were not built on the client")

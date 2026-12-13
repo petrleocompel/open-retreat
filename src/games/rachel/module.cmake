@@ -6,6 +6,7 @@ choco_game_module(rachel
     GameController.cpp
     LevelGoals.cpp
     NirvanaRoom.cpp
+    ParticleRuntime.cpp
     RetreatState.cpp
     SpaLevel.cpp
     RachelModule.cpp

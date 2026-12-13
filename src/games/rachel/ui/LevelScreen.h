@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "games/rachel/ParticleRuntime.h"
 #include "games/rachel/SpaLevel.h"
 #include "games/rachel/ui/SceneScreen.h"
 
@@ -96,6 +97,9 @@ class LevelScreen : public SceneScreen {
   std::string snapshotRel() const;
   void armSnapshot(double nowMs);
 
+  void syncParticles();
+  void clearParticles();
+
   std::unique_ptr<SpaSim> sim_;
   SpaLevelPlan plan_;
   std::string location_, level_;
@@ -115,6 +119,7 @@ class LevelScreen : public SceneScreen {
   std::vector<std::string> clientArchetypes_;  // body pack applied per clientN
   std::string dialogScript_;
   GuruAward award_;
+  std::unique_ptr<ParticleRuntime> particles_;
 };
 
 }  // namespace choco::games::rachel

@@ -478,6 +478,7 @@ class SpaSim {
     std::string phase;      // waiting / serving / ready / departed
     std::string station;    // seated station type while serving/ready, else empty
     bool trauma = false;    // easy/hard trauma sprite active
+    bool soothed = false;   // worker built soothers on this visit (R13 particle spawn)
   };
   std::vector<SpaWalker> walkers() const;
 
