@@ -84,7 +84,8 @@ class FrameAnimator : public Animator {
   FrameAnimator(std::string type, double startMs, const Attrs& a) : Animator(std::move(type), startMs) {
     delay_ = std::max(0.0, a.number("delay", 0));
     loop_ = a.number("loop", 0) != 0;
-    frames_ = frameNames(a.get("sf"), a.get("keys"), static_cast<int>(a.number("cf", 0)));
+    frames_ = frameNames(a.get("sf"), a.get("keys"), static_cast<int>(a.number("cf", 0)),
+                         static_cast<int>(a.number("rcf", 0)));
   }
 
   bool apply(SceneObject& obj, double nowMs) override {
@@ -131,7 +132,7 @@ class TimedAnimator : public Animator {
 
 }  // namespace
 
-std::vector<std::string> frameNames(const std::string& sf, const std::string& keys, int cf) {
+std::vector<std::string> frameNames(const std::string& sf, const std::string& keys, int cf, int rcf) {
   std::size_t digits = sf.size();
   while (digits > 0 && std::isdigit(static_cast<unsigned char>(sf[digits - 1]))) --digits;
   const std::string prefix = sf.substr(0, digits);
@@ -139,8 +140,10 @@ std::vector<std::string> frameNames(const std::string& sf, const std::string& ke
   std::vector<int> indices;
   if (!keys.empty()) {
     for (double v : parseNumbers(keys)) indices.push_back(static_cast<int>(v));
-  } else {
+  } else if (cf > 0) {
     for (int i = 0; i < cf; ++i) indices.push_back(i);
+  } else if (rcf > 0) {
+    for (int i = 0; i < rcf; ++i) indices.push_back(-i);
   }
   std::vector<std::string> out;
   if (indices.empty() || number.empty()) {

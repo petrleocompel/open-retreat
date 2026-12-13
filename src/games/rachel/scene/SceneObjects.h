@@ -54,6 +54,7 @@ class SceneObject {
   bool visible = true;       // v
   float alpha = 1;           // a
   bool hitTest = false;      // ht
+  bool hflip = false;        // wm on walk states: mirror the atlas frame horizontally
   int t = 0;                 // t: 1 on a button's pressed state; <watch t/> reads it
   // wr="from,to": only that horizontal fraction of the image is drawn (the loader bar). U: the attribute's exact meaning.
   bool hasWindowRect = false;
@@ -78,6 +79,10 @@ class SceneObject {
   const StateDoc* state = nullptr;
   std::vector<std::unique_ptr<Animator>> animators;
   const std::string& stateId() const;
+  // Runtime state list (R12 TBody archetype packs). When non-empty, setState looks here instead of doc().states.
+  void replaceStates(std::vector<StateDoc> states);
+  const StateDoc* findState(std::string_view id) const;
+  bool hasOwnedStates() const { return !ownedStates_.empty(); }
 
   // Visible and drawn with some opacity, itself and every ancestor.
   bool effectivelyVisible() const;
@@ -89,6 +94,7 @@ class SceneObject {
   const ObjectDoc* doc_;
   SceneObject* parent_;
   std::vector<std::unique_ptr<SceneObject>> children_;
+  std::vector<StateDoc> ownedStates_;
 };
 
 }  // namespace choco::games::rachel

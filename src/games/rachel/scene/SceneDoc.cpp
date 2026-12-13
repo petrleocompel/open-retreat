@@ -254,6 +254,15 @@ bool SceneDoc::parse(std::string_view text, SceneDoc& out, std::string& error) {
   for (pugi::xml_node t = root.child("templates"); t; t = t.next_sibling("templates")) collectTemplates(t, templates);
   for (pugi::xml_node r = root.child("resources"); r; r = r.next_sibling("resources"))
     out.resources.emplace_back(r.attribute("id").value());
+  for (pugi::xml_node table = root.child("states_table"); table; table = table.next_sibling("states_table")) {
+    for (pugi::xml_node pack = table.child("states"); pack; pack = pack.next_sibling("states")) {
+      const char* name = pack.attribute("id").value();
+      if (name[0] == '\0') continue;
+      ObjectDoc holder;
+      readStates(pack, holder, templates);
+      out.stateTables[name] = std::move(holder.states);
+    }
+  }
   for (pugi::xml_node o = root.child("objects").child("object"); o; o = o.next_sibling("object")) {
     out.objects.emplace_back();
     readObject(o, out.objects.back(), templates);

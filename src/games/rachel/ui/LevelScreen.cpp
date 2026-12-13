@@ -1,10 +1,12 @@
 #include "games/rachel/ui/LevelScreen.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <optional>
+#include <string_view>
 
 #include "games/rachel/RachelWorld.h"
 #include "script/ScriptContext.h"
@@ -49,6 +51,78 @@ void showQuiet(Scene& scene, SceneObject& obj) {
   const StateDoc* visible = obj.doc().state("visible");
   if (visible && visible->inScript.empty() && visible->inWindowScript.empty()) scene.setState(obj, "visible");
   else obj.visible = true;
+}
+
+SceneObject* childOf(SceneObject& parent, std::string_view id) {
+  for (const auto& c : parent.children())
+    if (c->id() == id) return c.get();
+  return nullptr;
+}
+
+// Quiet chrome on a TClient so SpaSim keeps click authority (no OnClientClick / dead panel targets).
+void disarmClientChrome(SceneObject& client) {
+  client.hitTest = false;
+  for (const auto& c : client.children()) {
+    c->hitTest = false;
+    if (c->id() == "body") {
+      for (const auto& gc : c->children()) gc->hitTest = false;
+    } else if (c->id() == "panel" || c->id() == "indicator" || c->id() == "prog0" || c->id() == "contour" ||
+               c->id() == "waiting_timer" || c->id() == "purple_timer" || c->id() == "help" || c->id() == "corrupt" ||
+               c->id() == "whattodo" || c->id() == "small" || c->id() == "big" || c->id() == "splash" ||
+               c->id() == "emotion" || c->id() == "subsystem" || c->id() == "effect_nirvana_icon" ||
+               c->id() == "effect_nirvana_icon1") {
+      c->visible = false;
+    }
+  }
+}
+
+std::string walkBodyState(float dirX, float dirY) {
+  const bool down = dirY >= 0;
+  const bool right = dirX > 0;
+  if (down && right) return "dr";
+  if (down) return "dl";
+  if (right) return "ur";
+  return "ul";
+}
+
+std::string stationBodyState(SceneObject& body, const std::string& type, bool trauma) {
+  if (type.empty()) return {};
+  auto has = [&](const std::string& id) { return body.findState(id) != nullptr; };
+  if (trauma) {
+    const std::string candidates[] = {"bt_" + type + "place0", "bt_" + type, "wtd_" + type + "place0",
+                                      "wtd_" + type};
+    for (const std::string& id : candidates)
+      if (has(id)) return id;
+  }
+  std::string lower = type;
+  for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  const std::string candidates[] = {"h_" + type + "place0", "in_" + lower + "p0", "in_" + lower + "_place",
+                                    type + "place0", std::string("sidet")};
+  for (const std::string& id : candidates)
+    if (has(id)) return id;
+  return {};
+}
+
+std::string pickBodyState(SceneObject& body, const SpaSim::SpaWalker& w) {
+  auto has = [&](const std::string& id) { return body.findState(id) != nullptr; };
+  if (w.walking) {
+    const std::string walk = walkBodyState(w.dirX, w.dirY);
+    if (has(walk)) return walk;
+  }
+  if (w.phase == "ready") {
+    if (has("normal_ex")) return "normal_ex";
+    if (has("normal")) return "normal";
+  }
+  if (w.phase == "serving" || (w.phase == "ready" && !w.station.empty())) {
+    if (const std::string sit = stationBodyState(body, w.station, w.trauma); !sit.empty()) return sit;
+  }
+  if (w.trauma) {
+    if (const std::string bad = stationBodyState(body, w.station.empty() ? "R1" : w.station, true); !bad.empty())
+      return bad;
+  }
+  if (has("normal_w")) return "normal_w";
+  if (has("normal")) return "normal";
+  return {};
 }
 
 }  // namespace
@@ -216,33 +290,85 @@ void LevelScreen::showStations() {
 }
 
 void LevelScreen::noteSprite() {
-  if (spriteNoted_ || !sim_ || sim_->walkers().empty()) return;
+  if (spriteNoted_ || !sim_) return;
+  const std::vector<SpaSim::SpaWalker> walkers = sim_->walkers();
+  if (walkers.empty()) return;
   spriteNoted_ = true;
-  // Bamboo Island level 1's clients are housewives. These frames live in scenes/locations/common/common.rxm,
-  // which the location scene already loads. h_w_d / h_w_u are the down and up walk cycles (even frame numbers);
-  // h_s_00 is the stand.
-  log("[rachel] walk sprite h_w_d_18");
+  const SpaSim::SpaWalker& w = walkers.front();
+  // Housewife art is g_*; F1 logged hippie h_* by mistake. R12 drives real TBody packs from states_table.
+  log("[rachel] tclient client " + std::to_string(w.index) + " archetype=" +
+      (w.archetype.empty() ? std::string("?") : w.archetype));
+}
+
+void LevelScreen::syncClients() {
+  Scene* level = scene();
+  if (!level || !sim_) return;
+  if (!clientsArmed_) {
+    clientsArmed_ = true;
+    clientArchetypes_.clear();
+    for (int i = 0;; ++i) {
+      SceneObject* client = level->find("client" + std::to_string(i));
+      if (!client) break;
+      client->visible = false;
+      client->alpha = 1;
+      disarmClientChrome(*client);
+      clientArchetypes_.push_back({});
+    }
+  }
+  std::vector<char> seen(clientArchetypes_.size(), 0);
+  for (const SpaSim::SpaWalker& w : sim_->walkers()) {
+    if (w.index < 0 || static_cast<std::size_t>(w.index) >= clientArchetypes_.size()) continue;
+    SceneObject* client = level->find("client" + std::to_string(w.index));
+    if (!client) continue;
+    seen[static_cast<std::size_t>(w.index)] = 1;
+    SceneObject* body = childOf(*client, "body");
+    const std::string& arch = w.archetype.empty() ? std::string("housewife") : w.archetype;
+    if (body && clientArchetypes_[static_cast<std::size_t>(w.index)] != arch) {
+      if (const std::vector<StateDoc>* pack = level->stateTable(arch)) {
+        body->replaceStates(*pack);
+        clientArchetypes_[static_cast<std::size_t>(w.index)] = arch;
+        log("[rachel] tclient body client " + std::to_string(w.index) + " pack=" + arch +
+            " states=" + std::to_string(pack->size()));
+      } else {
+        log("[rachel] tclient missing states_table pack '" + arch + "'");
+        clientArchetypes_[static_cast<std::size_t>(w.index)] = arch;
+      }
+    }
+    moveTo(*client, {w.x, w.y});
+    client->visible = true;
+    client->alpha = 1;
+    disarmClientChrome(*client);
+    if (!body) continue;
+    body->visible = true;
+    body->alpha = 1;
+    body->hitTest = false;
+    const std::string want = pickBodyState(*body, w);
+    if (want.empty()) continue;
+    const std::string& cur = body->stateId();
+    const bool inFamily =
+        cur == want ||
+        (want == "normal_ex" && cur.rfind("normal_ex", 0) == 0) ||
+        (want == "normal_w" && (cur.rfind("normal_w", 0) == 0 || cur.rfind("emotions_", 0) == 0)) ||
+        (want == "in_r4p0" && (cur == "pre_in_r4" || cur == "pre_in_r4_1" || cur.rfind("in_r4", 0) == 0));
+    if (!inFamily) {
+      if (level->setState(*body, want)) {
+        char buf[160];
+        std::snprintf(buf, sizeof buf, "[rachel] tclient client %d phase=%s body=%s%s%s", w.index, w.phase.c_str(),
+                      want.c_str(), w.station.empty() ? "" : " station=", w.station.empty() ? "" : w.station.c_str());
+        log(buf);
+      }
+    }
+  }
+  for (std::size_t i = 0; i < seen.size(); ++i) {
+    if (seen[i]) continue;
+    if (SceneObject* client = level->find("client" + std::to_string(i))) client->visible = false;
+  }
 }
 
 void LevelScreen::drawClients(gfx::Renderer& r, gfx::PointF origin, float alpha) const {
   Scene* level = scene();
   if (!level || !sim_ || alpha <= 0) return;
-  // The walk sheets step by two: h_w_d_18, h_w_d_20, ... h_w_d_52 (18 frames). The scene's own dr/ur states play
-  // them at 80 ms. A stand-in uses h_s_00. Facing right mirrors the art; the sheets themselves face left.
-  const int step = static_cast<int>(sim_->time() * 1000.0 / 80.0);
-  const int frameNo = 18 + (step % 18) * 2;
-  for (const SpaSim::SpaWalker& w : sim_->walkers()) {
-    const bool down = w.dirY >= 0;
-    const bool flip = w.dirX > 0;
-    char frame[32];
-    if (w.walking) std::snprintf(frame, sizeof frame, "h_w_%c_%d", down ? 'd' : 'u', frameNo);
-    else std::snprintf(frame, sizeof frame, "h_s_00");
-    const gfx::PointF at{origin.x + w.x, origin.y + w.y};
-    if (level->drawFrame(r, frame, at, alpha, flip)) continue;
-    r.fillRect({at.x - 6, at.y - 28, 12, 22}, {0.93f, 0.45f, 0.22f, alpha}, gfx::Blend::Normal);
-    r.fillRect({at.x - 5, at.y - 36, 10, 10}, {0.98f, 0.82f, 0.55f, alpha}, gfx::Blend::Normal);
-  }
-  // R6 incident / wish markers (colored dots). Full TClient sprites stay R12.
+  // Clients are TClient/TBody scene objects (R12). Overlay markers stay for drinks / trauma / wishes.
   for (const SpaSim::ClientSprite& sp : sim_->sprites()) {
     const gfx::PointF at{origin.x + sp.x, origin.y + sp.y};
     gfx::ColorF color{0.95f, 0.85f, 0.2f, alpha};
@@ -269,6 +395,8 @@ void LevelScreen::retry() {
   wantDialog_ = false;
   dialogFilled_ = false;
   spriteNoted_ = false;
+  clientsArmed_ = false;
+  clientArchetypes_.clear();
   award_ = {};
   snapshotCleared_ = false;
   sim_->retry();
@@ -688,8 +816,12 @@ void LevelScreen::update(double nowMs) {
   if (sim_ && sim_->playing()) {
     sim_->tick(dtMs / 1000.0);
     refreshHud();
+    syncClients();
     noteSprite();
     syncGongAndFinish();
+  } else if (sim_) {
+    // Mid-day Continue / paused restore still needs visible TClient poses.
+    syncClients();
   }
   if (sim_ && sim_->end() != SpaEnd::None) clearSnapshot();
   else if (sim_ && sim_->resumable()) persist(false);

@@ -2489,7 +2489,21 @@ std::vector<SpaSim::SpaWalker> SpaSim::walkers() const {
   for (std::size_t i = 0; i < runs_.size(); ++i) {
     const ClientRun& r = runs_[i];
     if (!r.shown) continue;
-    out.push_back({static_cast<int>(i), r.pos.x, r.pos.y, r.dirX, r.dirY, r.walking});
+    SpaWalker w;
+    w.index = static_cast<int>(i);
+    w.x = r.pos.x;
+    w.y = r.pos.y;
+    w.dirX = r.dirX;
+    w.dirY = r.dirY;
+    w.walking = r.walking;
+    w.archetype = plan_.clients[i].archetype;
+    w.phase = phaseName(r.phase);
+    if (r.station >= 0 && static_cast<std::size_t>(r.station) < plan_.stations.size())
+      w.station = plan_.stations[static_cast<std::size_t>(r.station)].type;
+    w.trauma = r.traumaHelp == TraumaHelp::Needs || r.traumaHelp == TraumaHelp::Helping ||
+               (r.traumaApplied && r.phase == Phase::Waiting &&
+                (traumaPeak(plan_.clients[i].easyTrauma) > 0 || traumaPeak(plan_.clients[i].hardTrauma) > 0));
+    out.push_back(std::move(w));
   }
   return out;
 }

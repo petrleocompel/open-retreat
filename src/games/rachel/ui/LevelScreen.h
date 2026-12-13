@@ -5,6 +5,7 @@
 
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "games/rachel/SpaLevel.h"
 #include "games/rachel/ui/SceneScreen.h"
@@ -76,6 +77,7 @@ class LevelScreen : public SceneScreen {
   void revealPlatform(int cell);
   void registerPlatforms();
   void drawClients(gfx::Renderer& r, gfx::PointF origin, float alpha) const;
+  void syncClients();
   void noteSprite();
   void refreshHud();
   void syncGongAndFinish();
@@ -109,6 +111,8 @@ class LevelScreen : public SceneScreen {
   bool wantDialog_ = false;
   bool dialogFilled_ = false;
   bool spriteNoted_ = false;
+  bool clientsArmed_ = false;
+  std::vector<std::string> clientArchetypes_;  // body pack applied per clientN
   std::string dialogScript_;
   GuruAward award_;
 };

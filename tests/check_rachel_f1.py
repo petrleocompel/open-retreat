@@ -1,6 +1,6 @@
 """Rachel's Retreat F1. On Bamboo Island level 1 a client walks from the door to a waiting spot,
-then to a station, then toward the exit. The housewife frames are the location scene's own atlas.
-M4's fail/retry/win numbers stay in check_rachel_m4.py."""
+then to a station, then toward the exit. R12 draws the housewife via TClient/TBody states_table
+packs (g_* frames). M4's fail/retry/win numbers stay in check_rachel_m4.py."""
 import argparse
 import hashlib
 import os
@@ -48,8 +48,8 @@ steps = [
     click(C0), click(R4),
     "wait 400", "dump", "screenshot tostation.png",
     "wait 1200", "dump", "screenshot station.png",
-    # Service is 10s from the assign. This shot is on the walk toward the exit.
-    "wait 10000", "dump", "screenshot depart.png",
+    # Service is 10s from the assign; gong the Ready client so depart awards 120.
+    "wait 10000", "click 86 130", "wait 2500", "dump", "screenshot depart.png",
 ]
 script = out / "play.script"
 log = out / "play.log"
@@ -72,7 +72,8 @@ for bad in ("[lua-error]", "[native-error]", "[engine-error]", "Main died", "[un
     require(bad not in text, bad)
 
 require("[rachel] play location00 level00 day=55 clients=4 stations=R2@0,R4@5,R1@1" in text, "level was not loaded")
-require("[rachel] walk sprite h_w_d_18" in text, "the housewife walk sheet was not used")
+require("[rachel] tclient client 0 archetype=housewife" in text, "the housewife TClient pack was not used")
+require("[rachel] tclient body client 0 pack=housewife" in text, "TBody states_table pack was not applied")
 require("[rachel] walk client 0 from 750,50 to 382,230" in text, "client 0 did not leave the door for the waiting spot")
 require("[rachel] assign client 0 -> R4 service=10s" in text, "client 0 was not assigned to R4")
 require("[rachel] depart client 0 station R4 karma +120 = 120 nirvana 1/3" in text, "R4 karma was not 120")
@@ -81,7 +82,8 @@ station = re.search(r"\[rachel\] station R4 at (\d+),(\d+)", text)
 require(station is not None, "R4 was not placed")
 at = "%s,%s" % (station.group(1), station.group(2))
 require(("[rachel] walk client 0 from 382,230 to " + at) in text, "client 0 did not walk to R4")
-require(("[rachel] walk client 0 from " + at + " to 795,0") in text, "client 0 did not leave toward the exit")
+# Ready clients return to the waiting spot for the gong, then exit from there (not from the station).
+require("[rachel] walk client 0 from 382,230 to 795,0" in text, "client 0 did not leave toward the exit")
 
 points = {(int(x), int(y)) for x, y in re.findall(r"\[rachel\] walk client 0 at (\d+),(\d+)", text)}
 require(len(points) >= 3, "client 0 did not report enough positions")

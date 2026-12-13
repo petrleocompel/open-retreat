@@ -31,6 +31,19 @@ const std::string& SceneObject::stateId() const {
   return state ? state->id : none;
 }
 
+void SceneObject::replaceStates(std::vector<StateDoc> states) {
+  ownedStates_ = std::move(states);
+  state = nullptr;
+  animators.clear();
+}
+
+const StateDoc* SceneObject::findState(std::string_view id) const {
+  const std::vector<StateDoc>& list = ownedStates_.empty() ? doc_->states : ownedStates_;
+  for (const StateDoc& s : list)
+    if (s.id == id) return &s;
+  return nullptr;
+}
+
 bool SceneObject::effectivelyVisible() const {
   for (const SceneObject* o = this; o; o = o->parent_)
     if (!o->visible || o->alpha <= 0) return false;
@@ -106,13 +119,14 @@ void Scene::drawImage(gfx::Renderer& r, const SceneObject& obj, gfx::PointF pos,
     if (to <= from) return;
   }
   const float sx = obj.scale.x, sy = obj.scale.y;
-  const gfx::RectF src{static_cast<float>(img->x) + from * static_cast<float>(img->w), static_cast<float>(img->y),
-                       (to - from) * static_cast<float>(img->w), static_cast<float>(img->h)};
-  const gfx::RectF dst{pos.x - static_cast<float>(img->px) * sx + from * static_cast<float>(img->w) * sx,
-                       pos.y - static_cast<float>(img->py) * sy, src.w * sx, src.h * sy};
-  const gfx::PointF pivot{(static_cast<float>(img->px) - from * static_cast<float>(img->w)) * sx,
-                          static_cast<float>(img->py) * sy};
-  r.drawTexture(*tex, src, dst, {1, 1, 1, alpha}, gfx::Blend::Normal, obj.rotation, pivot);
+  const float w = static_cast<float>(img->w), h = static_cast<float>(img->h);
+  const float px = static_cast<float>(img->px), py = static_cast<float>(img->py);
+  const gfx::RectF src{static_cast<float>(img->x) + from * w, static_cast<float>(img->y), (to - from) * w, h};
+  // wm / hflip mirrors inside the destination and keeps the pivot on `pos`, matching drawFrame.
+  const float left = obj.hflip ? pos.x - (w - px) * sx + from * w * sx : pos.x - px * sx + from * w * sx;
+  const gfx::RectF dst{left, pos.y - py * sy, src.w * sx, src.h * sy};
+  const gfx::PointF pivot{obj.hflip ? (w - px - from * w) * sx : (px - from * w) * sx, py * sy};
+  r.drawTexture(*tex, src, dst, {1, 1, 1, alpha}, gfx::Blend::Normal, obj.rotation, pivot, obj.hflip, false);
 }
 
 void Scene::drawText(gfx::Renderer& r, const SceneObject& obj, gfx::PointF pos, float alpha) const {

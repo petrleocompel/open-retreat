@@ -35,7 +35,7 @@ class Animator {
 
 // TFrameAnimator's frame names: `sf` split into a prefix and its trailing number, then frame k is the prefix and
 // (number + k) zero-padded to the digits `sf` has ("candle_01", k 26 -> "candle_27"). `keys` lists the k to show, else
-// `cf` gives 0..cf-1; with neither, the single frame `sf`.
-std::vector<std::string> frameNames(const std::string& sf, const std::string& keys, int cf);
+// `cf` gives 0..cf-1, else `rcf` gives 0..-(rcf-1) (stand-up reverse of a sit); with none, the single frame `sf`.
+std::vector<std::string> frameNames(const std::string& sf, const std::string& keys, int cf, int rcf = 0);
 
 }  // namespace choco::games::rachel

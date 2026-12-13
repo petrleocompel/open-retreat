@@ -76,6 +76,8 @@ struct SceneDoc {
   std::string id;
   std::vector<std::string> resources;  // the .rxm paths, in file order
   std::vector<ObjectDoc> objects;
+  // <states_table><states id="housewife">…</states></states_table>: archetype packs for TBody (R12).
+  std::map<std::string, std::vector<StateDoc>> stateTables;
   // False (with `error` set) when the text is not well-formed XML or its root is not <scene>.
   static bool parse(std::string_view text, SceneDoc& out, std::string& error);
 };

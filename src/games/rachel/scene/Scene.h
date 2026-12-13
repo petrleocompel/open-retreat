@@ -116,6 +116,8 @@ class Scene {
   // Logs `line` once per scene.
   void warnOnce(const std::string& line);
   SceneHost& host() { return host_; }
+  // Archetype packs from <states_table> (R12). Null when the scene has no pack of that id.
+  const std::vector<StateDoc>* stateTable(std::string_view id) const;
 
  private:
   void build(const ObjectDoc& doc, SceneObject* parent, std::vector<std::unique_ptr<SceneObject>>& into);

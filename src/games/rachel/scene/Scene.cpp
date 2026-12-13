@@ -21,6 +21,12 @@ void Scene::warnOnce(const std::string& line) {
   if (warned_.insert(line).second) host_.log(line);
 }
 
+const std::vector<StateDoc>* Scene::stateTable(std::string_view id) const {
+  if (!doc_) return nullptr;
+  auto it = doc_->stateTables.find(std::string(id));
+  return it == doc_->stateTables.end() ? nullptr : &it->second;
+}
+
 bool Scene::load(const assets::AssetFS& fs, const std::string& sxmPath, std::string& error) {
   const std::optional<std::string> sxm = fs.readText(sxmPath);
   if (!sxm) {
@@ -159,7 +165,7 @@ bool Scene::setState(std::string_view id, const std::string& state) {
 }
 
 bool Scene::setState(SceneObject& obj, const std::string& stateId) {
-  const StateDoc* next = obj.doc().state(stateId);
+  const StateDoc* next = obj.findState(stateId);
   if (!next) {
     warnOnce("[rachel] scene " + path_ + ": object '" + obj.id() + "' has no state '" + stateId + "'");
     return false;
@@ -207,6 +213,7 @@ void Scene::applyLook(SceneObject& obj, const Attrs& a) {
   if (a.has("v")) obj.visible = a.number("v", 1) != 0;
   if (a.has("a")) obj.alpha = static_cast<float>(a.number("a", 1));
   if (a.has("ht")) obj.hitTest = a.number("ht", 0) != 0;
+  if (a.has("wm")) obj.hflip = a.number("wm", 0) != 0;
   if (a.has("f")) obj.frame = a.get("f");
   if (a.has("p")) obj.pos = a.point("p", obj.pos);
   if (a.has("t")) obj.t = static_cast<int>(a.number("t", 0));

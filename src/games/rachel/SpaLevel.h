@@ -474,6 +474,10 @@ class SpaSim {
     float dirX = 0;
     float dirY = 1;
     bool walking = false;
+    std::string archetype;  // config type= (housewife, businessman, …)
+    std::string phase;      // waiting / serving / ready / departed
+    std::string station;    // seated station type while serving/ready, else empty
+    bool trauma = false;    // easy/hard trauma sprite active
   };
   std::vector<SpaWalker> walkers() const;
 
