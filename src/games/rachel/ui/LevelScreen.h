@@ -119,6 +119,7 @@ class LevelScreen : public SceneScreen {
   bool clientsArmed_ = false;
   std::vector<std::string> clientArchetypes_;  // body pack applied per clientN
   std::vector<std::string> clientChromeKinds_;  // last wish/trauma chrome kind per clientN
+  int goalClientsLeft_ = -1;  // last painted goal_cliet_text (remaining client-nirvana goal)
   std::string dialogScript_;
   GuruAward award_;
   std::unique_ptr<ParticleRuntime> particles_;

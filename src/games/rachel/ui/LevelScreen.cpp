@@ -485,6 +485,16 @@ void LevelScreen::refreshHud() {
   paint(*gui_, "manna_value", karma);
   paint(*gui_, "karma_goaltext", karma + "/" + std::to_string(plan_.goals.karma));
   paint(*gui_, "client_goaltext", std::to_string(sim_->nirvana()) + "/" + std::to_string(plan_.goals.clients));
+  // Retail HUD: goal_char silhouette + goal_cliet_text_x ("x") + goal_cliet_text near MENU.
+  // Scene default txt="88" left a literal ×88 in Bamboo/Tokyo; bind remaining client-nirvana goal.
+  const int left = std::max(0, plan_.goals.clients - sim_->nirvana());
+  paint(*gui_, "goal_cliet_text", std::to_string(left));
+  if (SceneObject* mark = gui_->find("goal_cliet_text_x")) reveal(*mark);
+  if (SceneObject* icon = gui_->find("goal_char")) reveal(*icon);
+  if (left != goalClientsLeft_) {
+    goalClientsLeft_ = left;
+    log("[rachel] goal_cliet " + std::to_string(left));
+  }
 }
 
 void LevelScreen::retry() {
@@ -496,6 +506,7 @@ void LevelScreen::retry() {
   spriteNoted_ = false;
   clientsArmed_ = false;
   clientArchetypes_.clear();
+  goalClientsLeft_ = -1;
   award_ = {};
   snapshotCleared_ = false;
   clearParticles();
