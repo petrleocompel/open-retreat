@@ -166,6 +166,7 @@ class Audio {
   MusicTrack* musicTrack_ = nullptr;
   float musicFadeMs_ = 0;  // the playing clip's fade, used by Stop_Music
   std::string musicFile_;  // the file playing through playMusicFile (musicIndex_ is -1 then)
+  std::string exclusiveName_;  // last Mixer-exclusive cue still owning the music channel (Rachel env beds)
 
   struct Child {
     int slot = -1;

@@ -310,6 +310,8 @@ void Audio::startMusic(const Resolved& r, const std::string& name) {
   tracks_.push_back(std::move(track));
   musicIndex_ = r.index;
   musicFile_.clear();
+  // Keep exclusiveName_: Mixer 3 mutual exclusion is among environment beds, not music arrangements.
+  // A later exclusive bed still logs `exclude <previous bed>` after a mode cue replaced the bed on the channel.
   musicPart_ = r.part;
   musicTrack_ = raw;
   musicFadeMs_ = static_cast<float>(inMs);
@@ -434,7 +436,8 @@ void Audio::fireDue() {
 bool Audio::beginGraph(const std::string& name, const Resolved& r) {
   const EventDef& def = *r.def;
   const bool play = def.kind == Kind::Oneshot || def.kind == Kind::Loop || def.kind == Kind::MusicFile;
-  const bool graph = def.delayMinMs >= 0 || def.repeatsMin >= 0 || !def.branches.empty();
+  const bool mix = def.attackMs >= 0 || def.releaseMs >= 0 || def.volVary > 0.0f || def.pitchVary > 0.0f;
+  const bool graph = def.delayMinMs >= 0 || def.repeatsMin >= 0 || !def.branches.empty() || mix;
   if (!play || !graph) return false;
 
   int delay = 0;
@@ -442,6 +445,21 @@ bool Audio::beginGraph(const std::string& name, const Resolved& r) {
   if (haveDelay) {
     delay = def.delayImmediate ? 0 : drawInclusive(def.delayMinMs, def.delayMaxMs);
     log("[audio] " + name + " delay " + std::to_string(delay) + " ms");
+  }
+  if (def.attackMs >= 0 || def.releaseMs >= 0) {
+    log("[audio] " + name + " envelope attack " + std::to_string(std::max(def.attackMs, 0)) + " release " +
+        std::to_string(std::max(def.releaseMs, 0)));
+  }
+  if (def.volVary > 0.0f) {
+    char buf[64];
+    std::snprintf(buf, sizeof buf, "%.3f", static_cast<double>(def.volVary));
+    log("[audio] " + name + " volume vary " + buf);
+  }
+  if (def.pitchVary > 0.0f) {
+    // Pitch is logged from the CAD Randomizer; the mixer has no rate control, so the sample is unchanged.
+    char buf[64];
+    std::snprintf(buf, sizeof buf, "%.3f", static_cast<double>(def.pitchVary));
+    log("[audio] " + name + " pitch vary " + buf + " (not applied)");
   }
   int reps = 1;
   const bool haveRep = def.repeatsMin >= 0;
@@ -513,7 +531,12 @@ void Audio::dispatch(const std::string& name, const Resolved& r) {
         bumpFired(name);
         log("[audio] " + name + " -> oneshot " + def.files[i]);
         if (def.restart) mixer_.release(r.index, 0);
-        const int slot = playCadi(def, resourceAt(def, false, i), false, def.channelVolume, 0, def.restart ? r.index : -1);
+        // Volume spread of the Randomizer (AU s.10.6): gain = channelVolume x (1 - volvary x u).
+        float gain = def.channelVolume;
+        if (def.volVary > 0.0f) gain *= static_cast<float>(1.0 - def.volVary * rng_.uniform());
+        const int slot =
+            playCadi(def, resourceAt(def, false, i), false, gain, static_cast<float>(std::max(def.attackMs, 0)),
+                     def.restart ? r.index : -1);
         rememberBranch(r.index, def, i, slot);
       }
       break;
@@ -563,15 +586,37 @@ void Audio::dispatch(const std::string& name, const Resolved& r) {
       break;
     case Kind::MusicFile:
       // Every fire restarts the file from 0 with a cut: the Mac runs "stop music" and then plays.
+      // Exclusive Mixer channels (Rachel environment beds on New Mixer 3) stop the previous exclusive cue.
       if (!def.files.empty()) {
+        if (def.exclusive) {
+          // Ignore only while this exclusive MusicFile is still the current track. A mode
+          // arrangement may have replaced it on the channel while exclusiveName_ still names the bed.
+          const bool bedStillCurrent =
+              exclusiveName_ == name && musicTrack_ && musicTrack_ == mixer_.current() && musicIndex_ < 0 &&
+              !musicFile_.empty();
+          if (bedStillCurrent) {
+            log("[audio] " + name + " -> exclusive ignored (already playing)");
+            break;
+          }
+          if (!exclusiveName_.empty() && exclusiveName_ != name)
+            log("[audio] " + name + " exclude " + exclusiveName_);
+          exclusiveName_ = name;
+        } else {
+          exclusiveName_.clear();
+        }
         const Resource res = resourceAt(def, false, fileIndex(def));
-        playMusicFile(res.primary, def.loop, 0, 0);
+        const int fadeIn = std::max(def.attackMs, 0);
+        const int fadeOut = std::max(def.releaseMs, 0);
+        float gain = def.channelVolume;
+        if (def.volVary > 0.0f) gain *= static_cast<float>(1.0 - def.volVary * rng_.uniform());
+        if (playMusicFile(res.primary, def.loop, fadeIn, fadeOut) && musicTrack_) musicTrack_->gain = gain;
       }
       break;
     case Kind::Stop:
       if (def.stopGroup == StopGroup::Music) {
         log("[audio] " + name + " -> stop music");
         cancelDueGroup(true, false);
+        exclusiveName_.clear();
         // UNKNOWN (AU s.11): whether Stop_Music fades or cuts. Default (design 9): fade over the playing clip's fade.
         if (mixer_.stopTrack(musicTrack_ == mixer_.current() ? musicFadeMs_ : 0.0f)) {
           musicIndex_ = -1;
@@ -606,6 +651,10 @@ void Audio::dispatch(const std::string& name, const Resolved& r) {
       if (unknownLogged_.insert(name).second) log("[audio] " + name + " -> effect unknown (RE), silent");
       break;
     case Kind::Volume:
+      // CADI volume arrangements: the options sliders still write the mixer levels directly.
+      // Logging the post proves the cue is wired (R15); the float level path stays native-side.
+      log("[audio] " + name + " -> volume");
+      break;
     case Kind::Silent:
       break;  // known-silent: no log (design 7)
   }

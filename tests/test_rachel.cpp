@@ -595,6 +595,11 @@ TEST_CASE("rachel CAD bank: symbol lookup and decode of one UI cue, one service 
   CHECK(env->delayMaxMs == 1000);
   CHECK(env->repeatsMin == 1);
   CHECK(env->repeatsMax == 1);
+  CHECK(env->attackMs == 1001);
+  CHECK(env->releaseMs == 1001);
+  CHECK(env->exclusive);
+  CHECK(env->volVary == 0.0f);
+  CHECK(env->pitchVary == 0.0f);
   REQUIRE(env->branches.size() == 1);
   CHECK(env->branches.at(0) == "BambooIsland");
   const audio::EventDef* clickEv = table->lookup("button_click");
@@ -604,8 +609,12 @@ TEST_CASE("rachel CAD bank: symbol lookup and decode of one UI cue, one service 
   CHECK(clickEv->delayMaxMs == 1000);
   CHECK(clickEv->repeatsMin == 1);
   CHECK(clickEv->repeatsMax == 1);
+  CHECK(clickEv->attackMs == -1);
+  CHECK_FALSE(clickEv->exclusive);
   CHECK(clickEv->branches.empty());
   CHECK(table->lookup("tokyo_environment")->branches.at(0) == "TokyoRain");
+  CHECK(table->lookup("tokyo_environment")->attackMs == 1001);
+  CHECK(table->lookup("tokyo_environment")->exclusive);
   CHECK(music->delayMinMs == -1);
   CHECK(table->lookup("tokyo_environment")->files.at(0) == "TokyoRain.ogg");
   CHECK(table->lookup("newage_environment")->files.at(0) == "NewAgeContemp.ogg");
@@ -2172,5 +2181,164 @@ TEST_CASE("rachel cadi graph: immediate delay plays now, a held delay waits, a r
     CHECK(files[0] == (branches[0] == "BranchA" ? "a.ogg" : "b.ogg"));
     CHECK(files[1] == (branches[1] == "BranchA" ? "a.ogg" : "b.ogg"));
   }
+  std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("rachel cadi mix: envelope, volume/pitch vary, mutual exclusion and volume events") {
+  const std::vector<std::uint8_t> sine = readFixtureOgg();
+  REQUIRE(!sine.empty());
+  const std::filesystem::path dir = std::filesystem::path(CHOCO_TEST_OUT) / "rachel_cadi_mix";
+  const char* xml = R"xml(<?xml version="1.0" ?>
+<Project>
+  <PropertySet>
+    <Name>New Mixer 3</Name>
+    <PlayerType>Mixer</PlayerType>
+    <MutualExclusionEnabled>true</MutualExclusionEnabled>
+    <SoundList><StringList><String>bed_a</String><String>bed_b</String></StringList></SoundList>
+  </PropertySet>
+  <PropertySet>
+    <Name>bed_a</Name>
+    <PlayerType>MixerChannel</PlayerType>
+    <Parent>New Mixer 3</Parent>
+    <ChildName>BedA Delay</ChildName>
+  </PropertySet>
+  <PropertySet>
+    <Name>BedA Delay</Name>
+    <PlayerType>Repeater</PlayerType>
+    <Caption>Delay</Caption>
+    <Immediate>true</Immediate>
+    <IntervalMin>0</IntervalMin>
+    <IntervalMax>1000</IntervalMax>
+    <RepeatsMin>1</RepeatsMin>
+    <RepeatsMax>1</RepeatsMax>
+    <ChildName>BedA Env</ChildName>
+  </PropertySet>
+  <PropertySet>
+    <Name>BedA Env</Name>
+    <PlayerType>Envelope</PlayerType>
+    <Attack>1001.000000</Attack>
+    <Release>1001.000000</Release>
+    <Enabled>true</Enabled>
+    <ChildName>BedA Repeat</ChildName>
+  </PropertySet>
+  <PropertySet>
+    <Name>BedA Repeat</Name>
+    <PlayerType>Repeater</PlayerType>
+    <IntervalMin>0</IntervalMin>
+    <IntervalMax>1000</IntervalMax>
+    <RepeatsMin>1</RepeatsMin>
+    <RepeatsMax>1</RepeatsMax>
+    <ChildName>BedA Rand</ChildName>
+  </PropertySet>
+  <PropertySet>
+    <Name>BedA Rand</Name>
+    <PlayerType>Randomizer</PlayerType>
+    <VolumeVaryMin>0.200000</VolumeVaryMin>
+    <VolumeVaryMax>0.200000</VolumeVaryMax>
+    <PitchVaryMin>0.100000</PitchVaryMin>
+    <PitchVaryMax>0.100000</PitchVaryMax>
+    <ChildName>a clip</ChildName>
+  </PropertySet>
+  <PropertySet>
+    <Name>a clip</Name>
+    <PlayerType>LoopBox</PlayerType>
+    <ResourceName>sfx\a.ogg</ResourceName>
+    <ResourceLoopEnabled>true</ResourceLoopEnabled>
+  </PropertySet>
+  <PropertySet>
+    <Name>bed_b</Name>
+    <PlayerType>MixerChannel</PlayerType>
+    <Parent>New Mixer 3</Parent>
+    <ChildName>BedB Delay</ChildName>
+  </PropertySet>
+  <PropertySet>
+    <Name>BedB Delay</Name>
+    <PlayerType>Repeater</PlayerType>
+    <Caption>Delay</Caption>
+    <Immediate>true</Immediate>
+    <IntervalMin>0</IntervalMin>
+    <IntervalMax>1000</IntervalMax>
+    <RepeatsMin>1</RepeatsMin>
+    <RepeatsMax>1</RepeatsMax>
+    <ChildName>BedB Env</ChildName>
+  </PropertySet>
+  <PropertySet>
+    <Name>BedB Env</Name>
+    <PlayerType>Envelope</PlayerType>
+    <Attack>500.000000</Attack>
+    <Release>500.000000</Release>
+    <Enabled>true</Enabled>
+    <ChildName>b clip</ChildName>
+  </PropertySet>
+  <PropertySet>
+    <Name>b clip</Name>
+    <PlayerType>LoopBox</PlayerType>
+    <ResourceName>sfx\b.ogg</ResourceName>
+    <ResourceLoopEnabled>true</ResourceLoopEnabled>
+  </PropertySet>
+  <PropertySet>
+    <Name>Music Volume</Name>
+    <PlayerType>Arrangement</PlayerType>
+    <Parent>Events</Parent>
+  </PropertySet>
+  <PropertySet>
+    <Name>Sfx Volume</Name>
+    <PlayerType>Arrangement</PlayerType>
+    <Parent>Events</Parent>
+  </PropertySet>
+  <PropertySet>
+    <Name>Environments Volume</Name>
+    <PlayerType>Arrangement</PlayerType>
+    <Parent>Events</Parent>
+  </PropertySet>
+</Project>
+)xml";
+  std::unique_ptr<const audio::EventTable> owned;
+  const audio::EventTable* table = writeGraphProject(dir, xml, {"a.ogg", "b.ogg"}, owned);
+  REQUIRE(table);
+  const audio::EventDef* a = table->lookup("bed_a");
+  const audio::EventDef* b = table->lookup("bed_b");
+  REQUIRE(a);
+  REQUIRE(b);
+  CHECK(a->attackMs == 1001);
+  CHECK(a->releaseMs == 1001);
+  CHECK(a->volVary == doctest::Approx(0.2f));
+  CHECK(a->pitchVary == doctest::Approx(0.1f));
+  CHECK(a->exclusive);
+  CHECK(b->attackMs == 500);
+  CHECK(b->exclusive);
+  CHECK(table->lookup("Music Volume")->kind == audio::Kind::Volume);
+
+  std::vector<std::string> lines;
+  audio::Audio audio([&](const std::string&) -> std::optional<audio::SoundCache::Bytes> { return sine; }, *table,
+                     [&](const std::string& line) { lines.push_back(line); }, 1);
+  audio.setSkipDecode(true);
+  audio.update(0);
+  audio.event("bed_a");
+  CHECK(countLine(lines, "[audio] bed_a delay 0 ms") == 1);
+  CHECK(countLine(lines, "[audio] bed_a envelope attack 1001 release 1001") == 1);
+  CHECK(countLine(lines, "[audio] bed_a volume vary 0.200") == 1);
+  CHECK(countLine(lines, "[audio] bed_a pitch vary 0.100 (not applied)") == 1);
+  CHECK(countLine(lines, "[audio] bed_a repeat 1/1") == 1);
+  REQUIRE(std::any_of(lines.begin(), lines.end(), [](const std::string& l) {
+    return l.find("[audio] music file cadi/audio/a.ogg loop fade 1001/1001") != std::string::npos;
+  }));
+  lines.clear();
+  audio.event("bed_a");
+  CHECK(countLine(lines, "[audio] bed_a -> exclusive ignored (already playing)") == 1);
+  lines.clear();
+  audio.event("bed_b");
+  CHECK(countLine(lines, "[audio] bed_b exclude bed_a") == 1);
+  CHECK(countLine(lines, "[audio] bed_b envelope attack 500 release 500") == 1);
+  REQUIRE(std::any_of(lines.begin(), lines.end(), [](const std::string& l) {
+    return l.find("[audio] music file cadi/audio/b.ogg loop fade 500/500") != std::string::npos;
+  }));
+  lines.clear();
+  audio.event("Music Volume");
+  audio.event("Sfx Volume");
+  audio.event("Environments Volume");
+  CHECK(countLine(lines, "[audio] Music Volume -> volume") == 1);
+  CHECK(countLine(lines, "[audio] Sfx Volume -> volume") == 1);
+  CHECK(countLine(lines, "[audio] Environments Volume -> volume") == 1);
   std::filesystem::remove_all(dir);
 }

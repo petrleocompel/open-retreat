@@ -673,7 +673,7 @@ struct Harness {
 
 }  // namespace
 
-TEST_CASE("Audio: an unknown event name reports once and is silent; known-silent names report nothing") {
+TEST_CASE("Audio: an unknown event name reports once; volume events log; other known-silent names report nothing") {
   Harness h;
   h.audio.event("nonsense");
   h.audio.event("nonsense");
@@ -683,7 +683,8 @@ TEST_CASE("Audio: an unknown event name reports once and is silent; known-silent
   h.audio.event("cadi/ui_click.ogg");
   CHECK(h.count("unknown event nonsense") == 1);
   CHECK(h.count("unknown event Nonsense") == 1);
-  CHECK(h.lines.size() == 2);
+  CHECK(h.count("Music Volume -> volume") == 1);
+  CHECK(h.lines.size() == 3);
   CHECK(h.audio.mixer().activeVoices() == 0);
 }
 

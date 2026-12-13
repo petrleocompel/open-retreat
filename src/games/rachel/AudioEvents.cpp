@@ -1,6 +1,7 @@
 #include "games/rachel/AudioEvents.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cctype>
 #include <cstdint>
 #include <cstdlib>
@@ -31,6 +32,10 @@ struct Node {
   bool immediate = false;
   bool immediateSet = false;  // the Immediate element was present
   int64_t intervalMin = -1, intervalMax = -1, repeatsMin = -1, repeatsMax = -1;
+  double attack = -1, release = -1;  // Envelope Attack/Release, ms; -1 = element absent
+  double volVaryMin = -1, volVaryMax = -1;    // Randomizer VolumeVary*; -1 = absent
+  double pitchVaryMin = -1, pitchVaryMax = -1;  // Randomizer PitchVary*; -1 = absent
+  bool mutual = false;  // Mixer MutualExclusionEnabled
 };
 
 // What the walk found on the way to the sample. Mode windows pass a null graph and ignore this.
@@ -43,6 +48,11 @@ struct Graph {
   int repeatMin = 1, repeatMax = 1;
   int gapMin = 0, gapMax = 0;
   std::vector<std::string> branches;
+  bool envelope = false;
+  int attackMs = -1, releaseMs = -1;
+  float volVary = 0.0f;
+  float pitchVary = 0.0f;
+  bool haveVary = false;  // a Randomizer without a SoundList (pitch/volume vary node)
 };
 
 std::string trim(std::string s) {
@@ -69,6 +79,21 @@ int64_t numberField(const pugi::xml_node& set, const char* name) {
   const long long n = std::strtoll(v.c_str(), &end, 10);
   if (end == v.c_str()) return -1;
   return static_cast<int64_t>(n);
+}
+
+double floatField(const pugi::xml_node& set, const char* name) {
+  const std::string v = field(set, name);
+  if (v.empty()) return -1;
+  char* end = nullptr;
+  const double n = std::strtod(v.c_str(), &end);
+  if (end == v.c_str()) return -1;
+  return n;
+}
+
+float varyMagnitude(double lo, double hi) {
+  const double a = lo < 0 ? 0.0 : lo;
+  const double b = hi < 0 ? a : hi;
+  return static_cast<float>(std::max(std::fabs(a), std::fabs(b)));
 }
 
 std::vector<std::string> stringList(const pugi::xml_node& set, const char* name) {
@@ -108,6 +133,15 @@ struct Sample {
 int msField(int64_t v, int fallback) { return v < 0 ? fallback : static_cast<int>(v); }
 
 void noteGraph(Graph& g, const std::unordered_map<std::string, std::vector<Node>>& by, const Node& n) {
+  if (n.type == "Envelope") {
+    // First envelope that states Attack/Release wins (environment beds: 1001 ms).
+    if (!g.envelope && (n.attack >= 0 || n.release >= 0)) {
+      g.envelope = true;
+      g.attackMs = n.attack < 0 ? -1 : static_cast<int>(n.attack + 0.5);
+      g.releaseMs = n.release < 0 ? -1 : static_cast<int>(n.release + 0.5);
+    }
+    return;
+  }
   if (n.type == "Repeater") {
     const bool isDelay = lower(n.caption) == "delay";
     if (isDelay && !g.delay) {
@@ -130,6 +164,30 @@ void noteGraph(Graph& g, const std::unordered_map<std::string, std::vector<Node>
       if (g.gapMax < g.gapMin) std::swap(g.gapMin, g.gapMax);
     }
     return;
+  }
+  if (n.type == "Randomizer") {
+    // A Randomizer with a SoundList (or a child mixer that has one) is a branch picker.
+    // Otherwise it is a pitch/volume vary on the single child.
+    if (n.sounds.empty()) {
+      bool childBranches = false;
+      if (!n.child.empty()) {
+        const auto it = by.find(n.child);
+        if (it != by.end()) {
+          for (const Node& child : it->second) {
+            if (!child.sounds.empty()) {
+              childBranches = true;
+              break;
+            }
+          }
+        }
+      }
+      if (!childBranches && !g.haveVary) {
+        g.haveVary = true;
+        g.volVary = varyMagnitude(n.volVaryMin, n.volVaryMax);
+        g.pitchVary = varyMagnitude(n.pitchVaryMin, n.pitchVaryMax);
+      }
+      if (!childBranches) return;
+    }
   }
   if (n.type != "RandomSelector" && n.type != "Randomizer") return;
   if (!g.branches.empty()) return;
@@ -275,15 +333,31 @@ std::unique_ptr<const audio::EventTable> cadiAudioEvents(const assets::AssetFS& 
     n.intervalMax = numberField(set, "IntervalMax");
     n.repeatsMin = numberField(set, "RepeatsMin");
     n.repeatsMax = numberField(set, "RepeatsMax");
+    n.attack = floatField(set, "Attack");
+    n.release = floatField(set, "Release");
+    n.volVaryMin = floatField(set, "VolumeVaryMin");
+    n.volVaryMax = floatField(set, "VolumeVaryMax");
+    n.pitchVaryMin = floatField(set, "PitchVaryMin");
+    n.pitchVaryMax = floatField(set, "PitchVaryMax");
+    n.mutual = lower(field(set, "MutualExclusionEnabled")) == "true";
     by[n.name].push_back(n);
     order.push_back(std::move(n));
   }
+
+  auto mixerExclusive = [&](const std::string& mixerName) {
+    const auto it = by.find(mixerName);
+    if (it == by.end()) return false;
+    for (const Node& m : it->second)
+      if (m.type == "Mixer" && m.mutual) return true;
+    return false;
+  };
 
   auto exists = [&](const std::string& file) { return fs.exists("cadi/audio/" + file); };
   std::vector<std::string> stack;
   std::vector<EventDef> events;
 
-  auto addPlay = [&](const std::string& name, Kind kind, Group group, const std::vector<Sample>& samples, const Graph& g) {
+  auto addPlay = [&](const std::string& name, Kind kind, Group group, const std::vector<Sample>& samples, const Graph& g,
+                     bool exclusive) {
     if (name.empty() || taken(events, name) || samples.empty() || !exists(samples[0].file)) return;
     Sample first = samples[0];
     first.loop = first.loop || kind == Kind::MusicFile || kind == Kind::Loop;
@@ -300,6 +374,15 @@ std::unique_ptr<const audio::EventTable> cadiAudioEvents(const assets::AssetFS& 
       ev.repeatGapMaxMs = g.gapMax;
       ev.repeatImmediate = g.repeatImmediate;
     }
+    if (g.envelope) {
+      ev.attackMs = g.attackMs;
+      ev.releaseMs = g.releaseMs;
+    }
+    if (g.haveVary) {
+      ev.volVary = g.volVary;
+      ev.pitchVary = g.pitchVary;
+    }
+    ev.exclusive = exclusive;
     if (g.branches.size() > 1) {
       std::vector<std::string> names;
       std::vector<std::string> files;
@@ -336,11 +419,11 @@ std::unique_ptr<const audio::EventTable> cadiAudioEvents(const assets::AssetFS& 
       bool sampleLoops = loop;
       for (const Sample& s : samples)
         if (s.loop) sampleLoops = true;
-      addPlay(n.name, sampleLoops ? Kind::Loop : Kind::Oneshot, Group::Sfx, samples, g);
+      addPlay(n.name, sampleLoops ? Kind::Loop : Kind::Oneshot, Group::Sfx, samples, g, mixerExclusive(n.parent));
     } else if (n.type == "MixerChannel" && n.parent == "New Mixer 3") {
       Graph g;
       const std::vector<Sample> samples = walk(by, n.name, stack, &g);
-      addPlay(n.name, Kind::MusicFile, Group::Music, samples, g);
+      addPlay(n.name, Kind::MusicFile, Group::Music, samples, g, mixerExclusive(n.parent));
     } else if (n.type == "ArrangementClip") {
       const std::vector<Sample> samples = walk(by, n.name, stack, nullptr);
       // A mode clip is a window on a shared arrangement. The stem that overlaps the window is the one
@@ -356,7 +439,7 @@ std::unique_ptr<const audio::EventTable> cadiAudioEvents(const assets::AssetFS& 
         if (!taken(events, n.name) && !stems.empty())
           events.push_back(modeEvent(n.name, stems, n.fadeIn, n.fadeOut));
       } else {
-        addPlay(n.name, Kind::MusicFile, Group::Music, samples, Graph{});
+        addPlay(n.name, Kind::MusicFile, Group::Music, samples, Graph{}, false);
       }
     } else if (n.type == "Arrangement" && n.parent == "Events") {
       if (n.name == "Music Volume" || n.name == "Sfx Volume" || n.name == "Environments Volume") {

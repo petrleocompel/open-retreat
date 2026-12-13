@@ -42,7 +42,21 @@ A `RandomSelector` picks one entry of its child mixer's `SoundList` (a `Randomiz
 `bamboo_environment`, and the singular alias the EXE posts). Two or more children follow the selector
 rule in `docs/re/audio.md`: not the child picked last time, and not a child whose voice is still playing.
 The log names the branch; the oneshot or music file is that branch's sample. A `Randomizer` with only a
-`ChildName` is a pitch/volume vary, not a branch, and is not applied.
+`ChildName` is a pitch/volume vary: `VolumeVaryMin/Max` scales gain as
+`channelVolume × (1 - volvary·u)`; `PitchVaryMin/Max` is logged when non-zero but not applied to PCM
+(the mixer has no rate control). This bank's live cues have zero vary.
+
+An `Envelope` with `Attack`/`Release` sets the cue's fade-in/out (environment beds: **1001 ms** both
+ways; the music file log shows `fade 1001/1001`). SFX envelopes in this bank omit those fields.
+
+`New Mixer 3` (the five `*_environments` channels) has `MutualExclusionEnabled`. Starting one exclusive
+bed while another exclusive name is still remembered logs
+`[audio] <name> exclude <previous>`. Re-posting the same bed while its MusicFile is still current is
+ignored. A mode arrangement may replace the bed on the music channel without clearing that exclusive
+name, so a later bed still excludes the earlier one.
+
+`Music Volume`, `Sfx Volume` and `Environments Volume` log `[audio] <name> -> volume` when posted.
+The options sliders still write the mixer levels directly.
 
 | Cue | Kind | File |
 | --- | --- | --- |
@@ -114,15 +128,18 @@ plays that family's mode 2 and logs `[audio] tokyo_mode_3 alias tokyo_mode_2 (mi
 tropical line is the same shape). The table lookup for those two names stays empty; the alias is applied
 when the SoundEvent is posted. No sample is invented for them.
 
-## Not simulated
+## Not simulated / residual gaps
 
 These are silent or simplified. They are not reported as unknown events when the table has a row for them.
 
 - Stems that sit outside a mode's window. They are the other modes of the same arrangement, not a skipped
   layer of this cue.
-- Envelope curves (including the 1001 ms attack/release on the environment chain), Randomizer pitch and
-  volume vary, mutual exclusion, and the VST instrument and effect plugins. Those nodes are still walked
-  through. They do not change the sample or its level.
+- Randomizer pitch: non-zero `PitchVary*` is logged as `pitch vary N (not applied)`; the sample rate is
+  unchanged. This bank's live cues have zero pitch vary.
+- VST instrument/effect plugins, VST programs, and MIDI clips/resources in `project.xml` are not on any
+  MixerChannel or ArrangementClip path used by Rachel `SoundEvent`s. Bit-identical VST processing is out
+  of scope (R15 documents the gap under `work/r15/acceptance/gaps.txt`). The orphan
+  `MutualExclusion` PropertySet is unused; exclusion that matters is `New Mixer 3`'s flag.
 - `tokyo_mode_3` and `tropical_mode_3` have no clip of their own. A post aliases to mode 2 of the same
   family, as above. Nothing in this port invents a sample for them.
 - Nirvana-room cushion sprites. The seat count, the step log and the mode cues above are run.

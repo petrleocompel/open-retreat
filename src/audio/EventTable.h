@@ -106,12 +106,14 @@ struct EventDef {
   int intervalMinMs = -1, intervalMaxMs = -1;
   int attackMs = -1, releaseMs = -1;  // -1 = no envelope
   float volVary = 0.0f;
+  float pitchVary = 0.0f;  // Randomizer PitchVaryMin/Max magnitude; 0 = none (pitch not applied to PCM)
   int fadeMs = -1, srcFadeMs = -1;  // music crossfade (-1 = none stated)
   StopGroup stopGroup = StopGroup::None;
   int stopTarget = -1;  // for Stop_<x>: the index of event x
   MusicRoles music;
   bool loop = false;     // MusicFile: the file repeats
   bool restart = false;  // Oneshot: releases its own voice before it plays (a spec event that stops its own sound first)
+  bool exclusive = false;  // Mixer MutualExclusionEnabled: starting this cue stops the previous exclusive one
 
   // Rachel's CAD graph (docs/re/rachel-audio.md). -1 means that node was not on the cue.
   // A Delay repeater with delayImmediate plays at once: the interval is the gap between repeats, and a
