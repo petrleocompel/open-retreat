@@ -370,6 +370,10 @@ void skipComics(ScriptContext& ctx) {
   if (auto* game = controller(ctx)) game->onSkipComics();
 }
 
+void closeFinalScreen(ScriptContext& ctx, int choice) {
+  if (auto* game = controller(ctx)) game->onCloseFinalScreen(choice);
+}
+
 // SDK 5 names for the existing edit control and the SDK's shared visible/enabled bit.
 // Queue the name dialog on Main so DoModal can yield without crossing a C call.
 constexpr char kRachelGlobals[] = R"lua(
@@ -464,6 +468,7 @@ class RachelModule : public script::GameModule {
     script::bind<showPlayer>(L, ctx, "SetWelcomeName");
     script::bind<play>(L, ctx, "OnPlay");
     script::bind<skipComics>(L, ctx, "OnSkipComics");
+    script::bind<closeFinalScreen>(L, ctx, "OnCloseFinalScreen");
     script::bind<returnToMenu>(L, ctx, "OnMainButtonDown");
     script::bind<returnToMenu>(L, ctx, "ReturnToMainMenu");
     script::bind<levelDown>(L, ctx, "OnLevelDown");

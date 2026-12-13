@@ -47,6 +47,9 @@ class GameController {
   // ---- the Lua callbacks the controller and its screens bind ----
   void onTexturesLoadingStart();
   void onSkipComics();
+  // OnCloseFinalScreen(0|1): continue → map (event 4) or main menu (event 0xa). endornot was written on the
+  // final win before scene_08 (FUN_00478e40).
+  void onCloseFinalScreen(int choice);
   void onTrophyRoomClose() { postEvent(0x11); }
   // OnLevelDown(id): id is location0Nlevel0M. A locked level is logged and does not post 0xb.
   void onLevelDown(const std::string& id);
@@ -124,6 +127,11 @@ class GameController {
   void refreshMap();
   void openPreLevel();
   void beginSpa(bool resume);
+  // First visit to location 1–4 level 0: location intro comic (FUN_00476c30), then OnSkipComics → level.
+  void showLocationComic(int location);
+  void continueAfterLocationComic();
+  // True when prefs already mark this day won (replay). Skips guru/hiscore re-award and ending re-fire.
+  bool campaignEnded() const;
   // True when profiles/<user>/spa_level.txt is a mid-day snapshot of this location and level.
   bool hasMidDaySnapshot(int location, int level) const;
   // Bamboo Island level 1 is always open. A later level opens when the previous one is won. The next retreat

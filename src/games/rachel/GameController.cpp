@@ -21,6 +21,14 @@ namespace {
 
 constexpr const char* kIntroComic = "scenes/comics/scene_01/comics.sxm";
 constexpr const char* kEndingComic = "scenes/comics/scene_08/comics_scene_08.sxm";
+// FUN_00476c30: first visit to a later retreat (location 1–4). Bamboo (0) has no location comic.
+constexpr const char* kLocationComics[] = {
+    nullptr,
+    "scenes/comics/scene_03/comics_scene_03.sxm",
+    "scenes/comics/scene_04/comics_scene_04.sxm",
+    "scenes/comics/scene_05/comics_scene_05.sxm",
+    "scenes/comics/scene_07/comics_scene_07.sxm",
+};
 constexpr double kBootDelayMs = 200;
 
 // States and events below 10 in decimal, the rest in hex, as docs/re/rachel-menu.md writes them.
@@ -194,6 +202,11 @@ void GameController::introComic(int, int) {
 void GameController::endingComic(int, int) {
   script::soundEvent(ctx_, "stop_music");
   script::soundEvent(ctx_, "stop_sfx");
+  script::soundEvent(ctx_, "stop_environments");
+  if (spa_) {
+    spa_->stop();
+    spa_ = nullptr;
+  }
   auto next = std::make_unique<SceneScreen>(ctx_, "CanlComicsScreen");
   next->load(kEndingComic);
   replace(comics_, std::move(next));
@@ -231,9 +244,28 @@ void GameController::closeTrophies(int, int to) {
   else notYet(0, to);
 }
 
-// 0x477b60.
+// 0x477b60. without_crown (Continue → map) when fewer than 50 crown slots; else with_crown (Main Menu).
 void GameController::finalScreen(int, int) {
-  swapTo(sceneScreen(final_, "CFinalScreen", "scenes/final_screen/final_screen.sxm"));
+  SceneScreen* screen = sceneScreen(final_, "CFinalScreen", "scenes/final_screen/final_screen.sxm");
+  swapTo(screen);
+  Scene* scene = screen ? screen->scene() : nullptr;
+  if (!scene) return;
+  int crowns = 0;
+  if (sdk::UserStore* users = ctx_.users.get()) {
+    // EXE FUN_0040d030 counts trophy slots; prefs `guru_<flag>` are the port's stand-in.
+    for (int loc = 0; loc < 5; ++loc) {
+      for (int lvl = 0; lvl < 10; ++lvl) {
+        char key[40];
+        std::snprintf(key, sizeof key, "guru_location0%dlevel0%d", loc, lvl);
+        if (!users->pref(key).empty()) ++crowns;
+      }
+    }
+  }
+  const bool withCrown = crowns >= 50;
+  if (auto* a = scene->find("without_crown")) a->visible = !withCrown;
+  if (auto* b = scene->find("with_crown")) b->visible = withCrown;
+  ctx_.log.write(std::string("[rachel] CFinalScreen ") + (withCrown ? "with_crown" : "without_crown") +
+                 " crowns=" + std::to_string(crowns));
 }
 
 bool GameController::putPref(const std::string& key, const std::string& value) {
@@ -247,8 +279,13 @@ bool GameController::putPref(const std::string& key, const std::string& value) {
   return true;
 }
 
+bool GameController::campaignEnded() const {
+  sdk::UserStore* users = ctx_.users.get();
+  return users && std::atoi(users->pref("endornot", "0").c_str()) == 2;
+}
+
 // The Continue target. Written when a level actually starts, so a quit mid-level comes back here. endornot stays 0
-// until the campaign ending (FUN_00478e40 writes 2); this slice never finishes the game.
+// until the campaign ending (FUN_00478e40 writes 2 on the final Roman L10 win).
 void GameController::saveContinue() {
   const int loc = numberAfter(location_, 9), lvl = numberAfter(level_, 6);
   char a[16], b[16];
@@ -452,6 +489,35 @@ void GameController::startLevel(int, int) {
     if (spa_) saveContinue();
     return;
   }
+  const int loc = numberAfter(location_, 9), lvl = numberAfter(level_, 6);
+  if (loc > 0 && loc <= 4 && lvl == 0) {
+    sdk::UserStore* users = ctx_.users.get();
+    const std::string playedKey = location_ + "_is_played";
+    const bool played = users && std::atoi(users->pref(playedKey, "0").c_str()) != 0;
+    if (!played) {
+      putPref(playedKey, "1");
+      showLocationComic(loc);
+      return;
+    }
+  }
+  swapTo(sceneScreen(loading_, "CanlLoadingScreen", "scenes/loading/loading.sxm"));
+  openPreLevel();
+}
+
+void GameController::showLocationComic(int location) {
+  const char* path = (location >= 1 && location <= 4) ? kLocationComics[location] : nullptr;
+  if (!path) {
+    continueAfterLocationComic();
+    return;
+  }
+  ctx_.log.write(std::string("[rachel] location comic ") + path);
+  auto next = std::make_unique<SceneScreen>(ctx_, "CanlComicsScreen");
+  next->load(path);
+  replace(comics_, std::move(next));
+}
+
+void GameController::continueAfterLocationComic() {
+  handedOff_ = false;
   swapTo(sceneScreen(loading_, "CanlLoadingScreen", "scenes/loading/loading.sxm"));
   openPreLevel();
 }
@@ -636,18 +702,32 @@ void GameController::onWin() {
   }
   if (spa_) spa_->commitRetreat();
   if (spa_) spa_->discardSnapshot();
+  const int loc = numberAfter(location_, 9), lvl = numberAfter(level_, 6);
   const int karma = spa_ ? spa_->karma() : 0;
   const std::string flag = location_ + level_;
+  const bool already = levelDone(loc, lvl);
   putPref(flag, "1");
   putPref("last_score", std::to_string(karma));
-  std::string crown;
-  if (spa_ && spa_->guruAward().tier != GuruTier::None) {
-    crown = spa_->guruAward().name + " +" + std::to_string(spa_->guruAward().count);
-    saveGuru(flag, crown);
+  // Replays must not double-count guru crowns or offline hiscores (R10).
+  if (!already) {
+    std::string crown;
+    if (spa_ && spa_->guruAward().tier != GuruTier::None) {
+      crown = spa_->guruAward().name + " +" + std::to_string(spa_->guruAward().count);
+      saveGuru(flag, crown);
+    }
+    if (sdk::UserStore* users = ctx_.users.get()) users->logScore(static_cast<double>(karma), flag, crown);
+    ctx_.log.write("[rachel] hiscore offline " + std::to_string(karma) + " " + flag);
+  } else {
+    ctx_.log.write("[rachel] replay win " + flag + " (no award re-count)");
   }
-  if (sdk::UserStore* users = ctx_.users.get()) users->logScore(static_cast<double>(karma), flag, crown);
-  ctx_.log.write("[rachel] hiscore offline " + std::to_string(karma) + " " + flag);
   ctx_.log.write("[rachel] saved " + flag);
+  // Final day: FUN_00478e40 writes endornot=2, then event 0xc → scene_08 (only once).
+  if (loc == 4 && lvl == 9 && !campaignEnded()) {
+    putPref("endornot", "2");
+    ctx_.log.write("[rachel] campaign complete endornot=2");
+    postEvent(0xc);
+    return;
+  }
   postEvent(4);
 }
 
@@ -674,13 +754,26 @@ void GameController::onTexturesLoadingStart() {
 }
 
 // OnSkipComics (0x477ce0): after the intro comic both strings are empty and the comic ends on the map (event 0xd).
+// Ending comic (loc 4, level != 0) → final screen (0x12). Location intro (loc != 0, level 0) → start that day.
 void GameController::onSkipComics() {
   script::soundEvent(ctx_, "stop_sfx");
   script::soundEvent(ctx_, "button_click");
   const int lvl = numberAfter(level_, 6), loc = numberAfter(location_, 9);
   if (loc == 4 && lvl != 0) postEvent(0x12);
-  else if (loc != 0 && lvl == 0) ctx_.log.write("[rachel] OnSkipComics: starting " + location_ + " directly is not implemented (M4)");
+  else if (loc != 0 && lvl == 0) continueAfterLocationComic();
   else postEvent(0xd);
+}
+
+// OnCloseFinalScreen (0x477e20): 0 → map (event 4), 1 → main menu (event 0xa).
+void GameController::onCloseFinalScreen(int choice) {
+  if (state_ != 0xe) {
+    ctx_.log.write("[rachel] OnCloseFinalScreen ignored");
+    return;
+  }
+  ctx_.log.write("[rachel] OnCloseFinalScreen " + std::to_string(choice));
+  if (choice == 0) postEvent(4);
+  else if (choice == 1) postEvent(0xa);
+  else ctx_.log.write("[rachel] OnCloseFinalScreen bad choice");
 }
 
 }  // namespace choco::games::rachel
