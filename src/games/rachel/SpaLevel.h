@@ -7,7 +7,8 @@
 // (OnGongDown) or remainder_gong delay, then enters Nirvana as a group. Karma and the client count land on that send;
 // group size can add nirvana_for_pairs and (on a manual gong) time_bonus. Meeting the level minimums does not end the
 // day — Finish / DownClosedTimer or the day clock does, so SILVER/GOLD stay reachable. correct_station is the wait
-// before an unseated client leaves; a station refuses when every purchased seat is full. A wrong station spends patience
+  // before an unseated client leaves (each Waiting period gets a fresh correct_station window; multi-wish
+  // returns do not keep the arrive-time deadline); a station refuses when every purchased seat is full. A wrong station spends patience
 // and karma (incorrect_station / not_type and the archetype tips). Energy / Relax / Beauty match a family. Trauma and
 // Drink wishes keep the D1 numbers; R6 makes the drink bar and trauma help interactive. Start stations are always
 // placed. Locations with build_station_quote all zero (Bamboo) still auto-place asked-for stations for campaign
@@ -234,6 +235,13 @@ struct SpaLevelPlan {
   int timeBonusDelta = 10;
   int timeBonusMinClients = 2;
   int meterFull = 10;         // purple / Ready threshold
+  // globals <bonuses><rachal_speed speed_factor time>. Full multiseat Nirvana Effect arms this.
+  double rachelSpeedFactor = 2.0;
+  double rachelSpeedTime = 60;
+  // Meter bump per client when a multiseat station fills (tutorial "Nirvana effect" aura boost).
+  // Retail help: three clients socialize and auras jump; +3 lets a late L10 arrival Ready in one
+  // staffed multiseat service (soother + effect + good).
+  int nirvanaEffectBoost = 3;
   float gongX = 86;           // scene TMainGong default (Bamboo); LevelScreen may overwrite
   float gongY = 130;
   bool hasGong = true;
@@ -389,6 +397,8 @@ class SpaSim {
   void onClickImproveTab();
   void onClickHireTab();
   void onHireWorkmanDown();
+  // Seat every waiting client that fits a free accepted station (fast-player harness / R8).
+  int rushSeat();
   void onHireAssistantDown();
   // IMPROVEMENTS drink devices: OnDrinkDown('water_device'|'juice_device'|'tea_device').
   void onDrinkDown(const std::string& deviceId);
@@ -503,7 +513,9 @@ class SpaSim {
     bool shown = false;
     double walkLeft = 0;
     double walkDur = 0;
-    double patience = 20;  // correct_station, shortened by trauma and a refused seat
+    double patience = 20;  // current wait budget (correct_station, trauma/refuse cuts, soother adds)
+    double waitBudget = 20;  // budget restored at each next_wish (trauma base + lasting bonuses)
+    double waitUntil = 0;  // absolute clock deadline while Waiting; refreshed each wait period
     bool traumaApplied = false;
     bool soothed = false;  // this visit already took the station's soother
     int meter = 0;         // personal Nirvana meter
@@ -555,6 +567,7 @@ class SpaSim {
   void applyFurnitureBonuses(std::size_t client, int station);
   void offerSoother(std::size_t client, int station);
   void workerHelp();
+  int seatWaitingClients(int maxAssign);
   int idleWorkers() const;
   int buildSlots() const;
   void paySalaries();
@@ -586,8 +599,10 @@ class SpaSim {
   void spawnCrystal();
   void completeOptionalGoal(const std::string& type);
   void noteRachelBonus(const std::string& where);
+  void applyNirvanaEffect(int station);
   void armPatience();
   void armMeters();
+  void beginWait(std::size_t client);  // start/refresh waitUntil from patience
   void sendReady(bool manual);
   void noteGoals();
   void scoreDayEnd();

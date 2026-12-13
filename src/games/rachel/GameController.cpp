@@ -431,7 +431,10 @@ void GameController::onLeaveToMap() {
 }
 
 void GameController::onBuyRetreat() {
-  ctx_.log.write("[rachel] OnBuyRetreatButtunClick (does not start a level)");
+  // Map "BUY" / buy_location_dialog1. Retail cost_locations (loc1=55000 …) feed that dialog's manna
+  // check; campaign access itself is unlock-only via levelOpen after location N-1 level 9 (prefs
+  // flag). Event 0x14 marks the next location owned in the EXE; this port uses the same prefs gate.
+  ctx_.log.write("[rachel] OnBuyRetreatButtunClick unlock-only (cost_locations not required for levelOpen)");
 }
 
 // 0x476800. Creates CanlLevelScreen, shows the loading screen, and queues the pre-level dialog. A location intro comic
@@ -559,6 +562,11 @@ void GameController::onHireWorkmanDown() {
 void GameController::onHireAssistantDown() {
   if (spa_) spa_->onHireAssistantDown();
   else ctx_.log.write("[rachel] OnHireAssistantDown ignored");
+}
+
+void GameController::onRushSeat() {
+  if (spa_) spa_->rushSeat();
+  else ctx_.log.write("[rachel] OnRushSeat ignored");
 }
 
 void GameController::onPlaceButtonDown(const std::string& placeId) {

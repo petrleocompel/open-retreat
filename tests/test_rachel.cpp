@@ -819,6 +819,49 @@ TEST_CASE("rachel spa: multiseat, wear/fix, furniture, retreat persistence") {
   CHECK(has("assign client 0 -> R1"));
 }
 
+TEST_CASE("rachel spa: multi-wish wait refreshes patience each period") {
+  // sn=7 needs three services; correct_station=8 would expire under arrive+patience after the first.
+  const char* xml =
+      "<configs><globals><nirvana_points good=\"1\"/>"
+      "<stations><station id=\"R4\" client_time=\"2\" intake_manna=\"10\"/></stations>"
+      "<clients><housewife start_nirvana=\"7\" wait_next_wish1=\"0\" wait_next_wish2=\"0\"/></clients>"
+      "</globals><locations>"
+      "<location id=\"location00\" type=\"Bamboo Island\">"
+      "<zones file=\"configs/zone00.zxm\"/>"
+      "<start_stations><station type=\"R4\" cell=\"5\"/></start_stations>"
+      "<levels><level id=\"level00\"><day_time value=\"60\"/>"
+      "<clients><client arrive_time=\"0\" type=\"housewife\" station=\"R4\" start_nirvana=\"7\">"
+      "<correct_station value=\"8\"/></client></clients>"
+      "<goals><client_nirvana value=\"1\"/><karma value=\"1\"/></goals>"
+      "</level></levels></location></locations></configs>";
+  games::rachel::SpaLevelPlan plan = games::rachel::readSpaLevel(xml, "location00", "level00");
+  REQUIRE(plan.found);
+  plan.waiting = {{10, 10}};
+  plan.meterFull = 10;
+  plan.nirvanaGood = 1;
+  plan.gongDelay = 1;
+  std::vector<std::string> lines;
+  auto has = [&](const char* needle) {
+    for (const std::string& line : lines)
+      if (line.find(needle) != std::string::npos) return true;
+    return false;
+  };
+  games::rachel::SpaSim sim(std::move(plan), [&](const std::string& line) { lines.push_back(line); });
+  sim.placeStation("R4", 100, 100);
+  sim.start();
+  sim.tick(0.05);
+  for (int n = 0; n < 3; ++n) {
+    CHECK(sim.press(10, 10));
+    CHECK(sim.press(100, 100));
+    sim.tick(2.2);
+  }
+  CHECK(has("ready client 0"));
+  CHECK(!has("leave client 0 unserved"));
+  sim.tick(1.2);
+  CHECK(has("depart client 0"));
+  CHECK(sim.nirvana() == 1);
+}
+
 TEST_CASE("rachel spa: later levels place the stations their wishes name") {
   const char* xml =
       "<configs><globals><stations>"
@@ -829,6 +872,7 @@ TEST_CASE("rachel spa: later levels place the stations their wishes name") {
       "<station id=\"R5\" client_time=\"22\" intake_manna=\"12\"/>"
       "<station id=\"E1\" client_time=\"20\" intake_manna=\"12\"/>"
       "<station id=\"E2\" client_time=\"22\" intake_manna=\"12\"/>"
+      "<station id=\"E3\" client_time=\"10\" intake_manna=\"18\"/>"
       "</stations></globals><locations>"
       "<location id=\"location00\" type=\"Bamboo Island\">"
       "<zones file=\"configs/zone00.zxm\"/>"
@@ -858,10 +902,10 @@ TEST_CASE("rachel spa: later levels place the stations their wishes name") {
   REQUIRE(last.stations.size() == 6);
   CHECK(last.stations[3].type == "R5");
   CHECK(last.stations[3].cell == 2);
-  CHECK(last.stations[4].type == "E2");
+  CHECK(last.stations[4].type == "E3");
   CHECK(last.stations[4].cell == 3);
-  CHECK(last.stations[4].clientTime == 22);
-  CHECK(last.stations[4].intakeManna == 12);
+  CHECK(last.stations[4].clientTime == 10);
+  CHECK(last.stations[4].intakeManna == 18);
   CHECK(last.stations[5].type == "R3");
   CHECK(last.stations[5].cell == 4);
   CHECK(last.stations[5].intakeManna == 24);

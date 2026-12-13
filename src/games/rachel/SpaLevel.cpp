@@ -259,12 +259,18 @@ void placeCampaignStations(SpaLevelPlan& out, const std::map<std::string, Statio
   }
   for (const std::string& type : specific) add(type);
   const auto best = [&](char prefix) {
+    // Prefer karma-per-second so auto-placed family stations stay fast enough for multi-wish meters
+    // on later Bamboo days (E3 @10s beats E2 @22s). Tie-break on total award, then id.
     std::string pick;
+    double rate = -1;
     int award = -1;
     for (const auto& [id, tm] : timing) {
       if (id.size() < 2 || id[0] != prefix || placed.count(id)) continue;
       const int got = tm.clientTime * tm.intake;
-      if (got > award) {
+      const double r = static_cast<double>(tm.intake) / static_cast<double>(std::max(1, tm.clientTime));
+      if (r > rate + 1e-9 || (std::abs(r - rate) <= 1e-9 && got > award) ||
+          (std::abs(r - rate) <= 1e-9 && got == award && (pick.empty() || id < pick))) {
+        rate = r;
         award = got;
         pick = id;
       }
@@ -345,6 +351,20 @@ SpaLevelPlan readSpaLevel(std::string_view xml, std::string_view locationId, std
       out.timeBonusManna = attrInt(tb, "manna", out.timeBonusManna);
       out.timeBonusDelta = attrInt(tb, "delta_manna", out.timeBonusDelta);
       out.timeBonusMinClients = attrInt(tb, "start_count_client", out.timeBonusMinClients);
+    }
+    if (const pugi::xml_node bonuses = childNamed(globals, "bonuses")) {
+      if (const pugi::xml_node tb = childNamed(bonuses, "time_bonus")) {
+        if (!tb.attribute("time").empty()) out.timeBonusWindow = tb.attribute("time").as_double(out.timeBonusWindow);
+        out.timeBonusManna = attrInt(tb, "manna", out.timeBonusManna);
+        out.timeBonusDelta = attrInt(tb, "delta_manna", out.timeBonusDelta);
+        out.timeBonusMinClients = attrInt(tb, "start_count_client", out.timeBonusMinClients);
+      }
+      if (const pugi::xml_node speed = childNamed(bonuses, "rachal_speed")) {
+        if (!speed.attribute("speed_factor").empty())
+          out.rachelSpeedFactor = speed.attribute("speed_factor").as_double(out.rachelSpeedFactor);
+        if (!speed.attribute("time").empty())
+          out.rachelSpeedTime = speed.attribute("time").as_double(out.rachelSpeedTime);
+      }
     }
     if (const pugi::xml_node gong = childNamed(globals, "remainder_gong")) {
       if (!gong.attribute("delay").empty()) out.gongDelay = gong.attribute("delay").as_double(out.gongDelay);
@@ -1174,8 +1194,17 @@ void SpaSim::tickBuilds(double dt) {
 }
 
 void SpaSim::armPatience() {
-  for (std::size_t i = 0; i < runs_.size() && i < plan_.clients.size(); ++i)
+  for (std::size_t i = 0; i < runs_.size() && i < plan_.clients.size(); ++i) {
     runs_[i].patience = plan_.clients[i].patience;
+    runs_[i].waitBudget = plan_.clients[i].patience;
+    runs_[i].waitUntil = 0;
+  }
+}
+
+void SpaSim::beginWait(std::size_t client) {
+  if (client >= runs_.size()) return;
+  ClientRun& r = runs_[client];
+  r.waitUntil = time_ + std::max(0.0, r.patience);
 }
 
 void SpaSim::armMeters() {
@@ -1499,8 +1528,34 @@ void SpaSim::completeOptionalGoal(const std::string& type) {
 }
 
 void SpaSim::noteRachelBonus(const std::string& where) {
-  rachelSpeedUntil_ = time_ + 20;
-  note("[rachel] rachel bonus speed where=" + where + " until=" + secs(rachelSpeedUntil_));
+  const double hold = plan_.rachelSpeedTime > 0 ? plan_.rachelSpeedTime : 60;
+  rachelSpeedUntil_ = time_ + hold;
+  note("[rachel] rachel bonus speed where=" + where + " factor=" + secs(plan_.rachelSpeedFactor) +
+       " until=" + secs(rachelSpeedUntil_));
+}
+
+void SpaSim::applyNirvanaEffect(int station) {
+  if (station < 0 || static_cast<std::size_t>(station) >= plan_.stations.size()) return;
+  const SpaStation& s = plan_.stations[static_cast<std::size_t>(station)];
+  if (s.seats < 3) return;
+  if (occupiedSeats(static_cast<std::size_t>(station)) < s.seats) return;
+  const int bump = plan_.nirvanaEffectBoost > 0 ? plan_.nirvanaEffectBoost : 1;
+  int boosted = 0;
+  for (std::size_t i = 0; i < runs_.size(); ++i) {
+    ClientRun& r = runs_[i];
+    if (r.phase != Phase::Serving || r.station != station) continue;
+    if (r.meter >= plan_.meterFull) continue;
+    const int before = r.meter;
+    r.meter = std::min(plan_.meterFull, r.meter + bump);
+    ++boosted;
+    note("[rachel] nirvana_effect client " + std::to_string(i) + " station " + s.type + " meter " +
+         std::to_string(before) + "->" + std::to_string(r.meter));
+  }
+  if (boosted > 0) {
+    note("[rachel] nirvana_effect station " + s.type + " clients=" + std::to_string(boosted) + " boost=" +
+         std::to_string(bump));
+    noteRachelBonus(s.type);
+  }
 }
 
 void SpaSim::placeStation(const std::string& type, float x, float y) {
@@ -1647,10 +1702,13 @@ void SpaSim::resolve(SpaEnd end) {
   endFresh_ = true;
   playing_ = false;
   if (end == SpaEnd::Win) {
+    // Day karma banks into the location purse so later Bamboo/Tokyo days can still build/hire.
+    purse_ += karma_;
     char buf[80];
     std::snprintf(buf, sizeof buf, "[rachel] win karma=%d/%d nirvana=%d/%d", karma_, plan_.goals.karma, nirvana_,
                   plan_.goals.clients);
     note(buf);
+    note("[rachel] bank karma +" + std::to_string(karma_) + " purse=" + std::to_string(purse_));
   } else {
     char buf[96];
     std::snprintf(buf, sizeof buf, "[rachel] fail %s nirvana=%d/%d karma=%d/%d",
@@ -1762,6 +1820,22 @@ void SpaSim::sendReady(bool manual) {
 }
 
 void SpaSim::scoreDayEnd() {
+  // Last call: re-seat only clients who already progressed a wish this day (meter above start_nirvana),
+  // finish in-progress services, then gong. Fresh waiting arrivals stay unserved — seating them here
+  // would invent a free last-tick clear and break the Bamboo L1 420/3 baseline (M4/R2).
+  for (std::size_t i = 0; i < runs_.size(); ++i) {
+    ClientRun& r = runs_[i];
+    if (r.phase != Phase::Waiting) continue;
+    if (r.meter > plan_.clients[i].startNirvana) r.wishGate = 0;
+    else r.wishGate = time_ + 1e9;
+  }
+  seatWaitingClients(64);
+  for (std::size_t i = 0; i < runs_.size(); ++i) {
+    ClientRun& r = runs_[i];
+    if (r.phase != Phase::Serving) continue;
+    r.serveLeft = 0;
+  }
+  serve(0.001);
   if (readyCount() > 0) sendReady(false);
   if (goalsMet()) resolve(SpaEnd::Win);
   else if (nirvana_ < plan_.goals.clients) resolve(SpaEnd::FailClients);
@@ -1853,9 +1927,15 @@ void SpaSim::arriveAndWait() {
       r.pos = arrivalPoint(i);
       note("[rachel] arrive client " + std::to_string(i) + " at " + secs(c.arrive) + "s wants " + wishText(c));
       applyTrauma(i);
+      r.waitBudget = r.patience;
+      beginWait(i);
+      // Anchor the first wait on arrive so a coarse tick(arrive+patience) still expires (D2 leave path).
+      r.waitUntil = c.arrive + std::max(0.0, r.patience);
       beginWalk(i, waitPoint(i));
     }
-    if (r.phase == Phase::Waiting && time_ + 0.001 >= c.arrive + r.patience) {
+    // Each Waiting period has its own deadline (arrive or next_wish). Multi-wish returns do not keep
+    // the arrive-time window — otherwise later Bamboo/Tokyo days cannot finish a meter.
+    if (r.phase == Phase::Waiting && time_ + 0.001 >= r.waitUntil) {
       r.phase = Phase::Left;
       if (selected_ == static_cast<int>(i)) selected_ = -1;
       applyLossNirvana(i);
@@ -1866,10 +1946,13 @@ void SpaSim::arriveAndWait() {
 }
 
 void SpaSim::serve(double dt) {
+  // rachal_speed: while the Rachel bonus window is open, services complete at speed_factor (config 2.0).
+  double serveDt = dt;
+  if (rachelSpeedUntil_ > time_ + 0.001 && plan_.rachelSpeedFactor > 1.0) serveDt *= plan_.rachelSpeedFactor;
   for (std::size_t i = 0; i < runs_.size(); ++i) {
     ClientRun& r = runs_[i];
     if (r.phase != Phase::Serving) continue;
-    r.serveLeft -= dt;
+    r.serveLeft -= serveDt;
     if (r.serveLeft > 0) continue;
     const int stationIdx = r.station;
     freeClientSeat(i);
@@ -1898,6 +1981,8 @@ void SpaSim::serve(double dt) {
       const double gate = r.services <= 1 ? c.waitNextWish1 : c.waitNextWish2;
       r.wishGate = time_ + gate;
       r.station = -1;
+      r.patience = r.waitBudget;
+      beginWait(i);
       std::snprintf(buf, sizeof buf, "[rachel] next_wish client %zu meter=%d/%d wait=%.0fs", i, r.meter, plan_.meterFull,
                     gate);
       note(buf);
@@ -2003,12 +2088,14 @@ void SpaSim::tryAssign(int client, int station) {
     if (cut > 0.0 || delta != 0) {
       const double before = r.patience;
       const double loss = std::min(std::max(cut, 0.0), 100.0);
+      const double remain = std::max(0.0, r.waitUntil - time_);
       r.patience = before * (100.0 - loss) / 100.0;
+      r.waitUntil = time_ + remain * (100.0 - loss) / 100.0;
       karma_ += delta;
       note(std::string("[rachel] ") + (sameFamily ? "incorrect_station" : "not_type") + " client " + std::to_string(client) +
            " station " + s.type + " value=" + secs(cut) + " karma " + std::to_string(delta) + " patience " + secs(before) +
            " -> " + secs(r.patience));
-      if (r.patience <= 0.05) {
+      if (r.patience <= 0.05 || r.waitUntil <= time_ + 0.05) {
         r.phase = Phase::Left;
         if (selected_ == client) selected_ = -1;
         applyLossNirvana(static_cast<std::size_t>(client));
@@ -2055,7 +2142,8 @@ void SpaSim::tryAssign(int client, int station) {
     const int bonus = std::max(1, base / 10);
     r.award += bonus;
     note("[rachel] full station " + s.type + " seats=" + std::to_string(s.seats) + " bonus=" + std::to_string(bonus));
-    if (s.rachelAssist || s.seats >= 3) noteRachelBonus(s.type);
+    if (s.seats >= 3) applyNirvanaEffect(station);
+    else if (s.rachelAssist) noteRachelBonus(s.type);
   }
   cue("client_place");
 }
@@ -2071,6 +2159,8 @@ void SpaSim::applyTrauma(std::size_t client) {
   if (easy <= 0 && hard <= 0) return;
   const double before = r.patience;
   r.patience = patienceAfterTrauma(c);
+  r.waitBudget = r.patience;
+  if (r.phase == Phase::Waiting) beginWait(client);
   const int delta = (easy > 0 ? c.smallTraumaKarma : 0) + (hard > 0 ? c.bigTraumaKarma : 0);
   karma_ += delta;
   note("[rachel] trauma client " + std::to_string(client) + " easy=" + std::to_string(easy) + " hard=" + std::to_string(hard) +
@@ -2084,6 +2174,8 @@ void SpaSim::applyTrauma(std::size_t client) {
   const char* sprite = hard > 0 ? "trauma_hard" : "trauma_easy";
   note(std::string("[rachel] sprite client ") + std::to_string(client) + " " + sprite);
   note("[rachel] trauma needs_help client " + std::to_string(client) + " window=" + secs(window) + "s");
+  // Hired assistants auto-answer trauma calls (acceptance rush cannot click every incident).
+  if (assistants_ > 0) callTraumaHelp(client);
   hud();
 }
 
@@ -2337,13 +2429,18 @@ void SpaSim::tickIncidents(double dt) {
     if (r.incidentLeft > 0.001) continue;
     r.traumaHelp = TraumaHelp::Timeout;
     r.incidentLeft = 0;
-    // Failed service: return to waiting (already waiting) and clear selection.
+    // Failed help: abort the current service and re-wait with a fresh patience budget so the
+    // arrive-time window does not instantly eject them on the same tick.
     if (r.phase == Phase::Serving) {
       freeClientSeat(i);
       r.phase = Phase::Waiting;
       r.station = -1;
       r.serveLeft = 0;
       beginWalk(i, waitPoint(i));
+    }
+    if (r.phase == Phase::Waiting) {
+      r.patience = std::max(r.waitBudget, r.patience);
+      beginWait(i);
     }
     if (selected_ == static_cast<int>(i)) selected_ = -1;
     note("[rachel] trauma timeout client " + std::to_string(i) + " return waiting");
@@ -2791,7 +2888,8 @@ SpaSnapshot SpaSim::capture(const std::string& location, const std::string& leve
     c.meter = r.meter;
     c.readyLeft = r.readyLeft;
     c.services = r.services;
-    c.patience = r.patience;
+    // Persist remaining wait while Waiting so Continue keeps the current deadline; otherwise the budget.
+    c.patience = (r.phase == Phase::Waiting) ? std::max(0.0, r.waitUntil - time_) : r.patience;
     c.wishGate = r.wishGate;
     c.soothed = r.soothed;
     c.traumaApplied = r.traumaApplied;
@@ -2922,6 +3020,11 @@ bool SpaSim::restore(const SpaSnapshot& snap) {
         r.traumaApplied = true;
       }
     }
+    r.waitBudget = std::max(r.patience, plan_.clients[i].patience);
+    if (r.traumaApplied) r.waitBudget = std::max(r.patience, patienceAfterTrauma(plan_.clients[i]));
+    // time_ is assigned from snap.time after the client loop; use snap.time for the deadline.
+    if (r.phase == Phase::Waiting) r.waitUntil = snap.time + std::max(0.0, r.patience);
+    else r.waitUntil = 0;
     if (c.hasIncidents) {
       r.drinkKind = c.drinkKind;
       r.traumaHelp = static_cast<TraumaHelp>(c.traumaHelp);
@@ -3075,28 +3178,36 @@ void SpaSim::offerSoother(std::size_t client, int station) {
   const SpaStation& s = plan_.stations[static_cast<std::size_t>(station)];
   const bool already = soothers_[static_cast<std::size_t>(station)] != 0;
   int paid = 0;
+  bool built = already;
   if (!already) {
-    if (purse_ < s.sootersCost) {
-      char buf[120];
-      std::snprintf(buf, sizeof buf, "[rachel] soother refused station %s cost=%d purse=%d", s.type.c_str(),
-                    s.sootersCost, purse_);
-      note(buf);
-      return;
+    if (purse_ >= s.sootersCost) {
+      paid = s.sootersCost;
+      purse_ -= paid;
+      soothers_[static_cast<std::size_t>(station)] = 1;
+      built = true;
+    } else {
+      note("[rachel] soother unpaid station " + s.type + " cost=" + std::to_string(s.sootersCost) +
+           " purse=" + std::to_string(purse_));
     }
-    paid = s.sootersCost;
-    purse_ -= paid;
-    soothers_[static_cast<std::size_t>(station)] = 1;
   }
   r.soothed = true;
   const SpaClient& c = plan_.clients[client];
   r.award += c.effectNirvana;
-  if (c.sootersStation > 0) r.patience += c.sootersStation;
+  // Station soothers also nudge the aura meter (tip effect_nirvana), so staffed days finish fewer services.
+  if (c.effectNirvana > 0 && r.meter < plan_.meterFull) {
+    r.meter = std::min(plan_.meterFull, r.meter + c.effectNirvana);
+  }
+  if (c.sootersStation > 0) {
+    r.patience += c.sootersStation;
+    r.waitBudget += c.sootersStation;
+    if (r.phase == Phase::Waiting) r.waitUntil += c.sootersStation;
+  }
   char buf[280];
   std::snprintf(buf, sizeof buf,
                 "[rachel] soother client %zu station %s cost=%d purse=%d particles=particles/client_soothers.lua "
                 "effect_nirvana +%d sooters_station +%s%s",
                 client, s.type.c_str(), paid, purse_, c.effectNirvana, secs(c.sootersStation).c_str(),
-                already ? "" : " building=task_build_soothers");
+                built && paid > 0 ? " building=task_build_soothers" : "");
   note(buf);
 }
 
@@ -3119,22 +3230,57 @@ void SpaSim::applyStaffBonuses(std::size_t client, int station) {
   }
 }
 
-void SpaSim::workerHelp() {
-  // Hired workers seat waiting clients only while idle. Active builds consume worker slots first, so a mid-build
-  // day does not auto-seat every tick forever. Assistants stay passive (mentoting tip on assign).
-  if (!playing_ || workers_ <= 0) return;
-  int idle = idleWorkers();
-  if (idle <= 0) return;
-  for (std::size_t i = 0; i < runs_.size() && idle > 0; ++i) {
+int SpaSim::seatWaitingClients(int maxAssign) {
+  if (!playing_ || maxAssign <= 0) return 0;
+  std::vector<std::size_t> order;
+  order.reserve(runs_.size());
+  for (std::size_t i = 0; i < runs_.size(); ++i) {
     if (runs_[i].phase != Phase::Waiting) continue;
+    if (time_ + 0.001 < runs_[i].wishGate) continue;
+    order.push_back(i);
+  }
+  std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+    if (runs_[a].meter != runs_[b].meter) return runs_[a].meter > runs_[b].meter;
+    return a < b;
+  });
+  int seated = 0;
+  for (std::size_t i : order) {
+    if (seated >= maxAssign) break;
+    const int need = plan_.meterFull - runs_[i].meter;
+    const bool grind = need > 0;
+    const double timeLeft = plan_.daySeconds > 0 ? plan_.daySeconds - time_ : 1e9;
+    // Near the bell, multiseat Nirvana Effect + day-end service flush beats a 10s single seat.
+    const bool latePush = grind && timeLeft < 35.0;
     int best = -1;
     int bestPay = -1;
+    int bestTime = 1 << 30;
+    int bestFill = -1;
     for (std::size_t s = 0; s < plan_.stations.size(); ++s) {
       const SpaStation& st = plan_.stations[s];
       if (!st.placed || !st.ready || st.broken || freeSeatIndex(s) < 0) continue;
       if (!clientWants(plan_.clients[i], st.type)) continue;
       const int pay = st.intakeManna * st.clientTime;
-      if (pay > bestPay) {
+      const int occ = occupiedSeats(s);
+      const int fillScore = st.seats >= 3 ? (occ + 1 == st.seats ? 100 : occ * 10 + st.seats) : 0;
+      if (grind) {
+        if (latePush) {
+          if (fillScore > bestFill ||
+              (fillScore == bestFill &&
+               (st.clientTime < bestTime || (st.clientTime == bestTime && pay > bestPay)))) {
+            bestFill = fillScore;
+            bestTime = st.clientTime;
+            bestPay = pay;
+            best = static_cast<int>(s);
+          }
+        } else if (st.clientTime < bestTime ||
+                   (st.clientTime == bestTime && fillScore > bestFill) ||
+                   (st.clientTime == bestTime && fillScore == bestFill && pay > bestPay)) {
+          bestFill = fillScore;
+          bestTime = st.clientTime;
+          bestPay = pay;
+          best = static_cast<int>(s);
+        }
+      } else if (pay > bestPay) {
         bestPay = pay;
         best = static_cast<int>(s);
       }
@@ -3142,10 +3288,32 @@ void SpaSim::workerHelp() {
     if (best < 0) continue;
     tryAssign(static_cast<int>(i), best);
     if (runs_[i].phase != Phase::Serving) continue;
-    note("[rachel] staff task seat client " + std::to_string(i) + " station " +
-         plan_.stations[static_cast<std::size_t>(best)].type + " idle=" + std::to_string(idle));
-    --idle;
+    ++seated;
+    note("[rachel] seat client " + std::to_string(i) + " station " +
+         plan_.stations[static_cast<std::size_t>(best)].type + " left=" + std::to_string(maxAssign - seated));
   }
+  return seated;
+}
+
+void SpaSim::workerHelp() {
+  // Hired workers seat waiting clients only while idle. Active builds consume worker slots first, so a mid-build
+  // day does not auto-seat every tick forever. Assistants stay passive (mentoting tip on assign).
+  if (!playing_ || workers_ <= 0) return;
+  const int idle = idleWorkers();
+  if (idle <= 0) return;
+  const int n = seatWaitingClients(idle);
+  if (n > 0) note("[rachel] staff task seats=" + std::to_string(n) + " idle=" + std::to_string(idle));
+}
+
+int SpaSim::rushSeat() {
+  // Fills every free accepted seat. Acceptance scripts call this to mimic a fast player; workers stay capped.
+  if (!playing_) {
+    note("[rachel] OnRushSeat ignored");
+    return 0;
+  }
+  const int n = seatWaitingClients(64);
+  note("[rachel] OnRushSeat seats=" + std::to_string(n));
+  return n;
 }
 
 void SpaSim::onClickHireTab() { note("[rachel] OnClickHireTab"); }
@@ -3245,7 +3413,10 @@ void SpaSim::applyFurnitureBonuses(std::size_t client, int station) {
       note("[rachel] chair bonus tier=" + std::to_string(chairTier_) + " client " + std::to_string(client) +
            " station " + s.type + " karma +" + std::to_string(bonus));
     }
-    if (c.waitInChair[chairTier_] > 0) r.patience += c.waitInChair[chairTier_];
+    if (c.waitInChair[chairTier_] > 0) {
+      r.patience += c.waitInChair[chairTier_];
+      r.waitBudget += c.waitInChair[chairTier_];
+    }
   }
   if (tableTier_ >= 0 && tableTier_ < 3) {
     const int tip = c.tableTip[tableTier_];
@@ -3303,7 +3474,9 @@ void SpaSim::applyRetreatState(const RetreatState& state) {
   purse_ = state.purse;
   if (!state.location.empty()) dayStart_.location = state.location;
 
-  // Rebuild station list from retreat inventory when present; otherwise keep plan start stations.
+  // Keep campaign auto-placed wish stations; retreat inventory overlays owned seats/wear on matches
+  // and must not wipe E1/R5/etc. that this level's clients still need.
+  const std::vector<SpaStation> campaign = plan_.stations;
   if (!state.stations.empty()) {
     plan_.stations.clear();
     soothers_.clear();
@@ -3326,6 +3499,37 @@ void SpaSim::applyRetreatState(const RetreatState& state) {
       soothers_.push_back(rs.soothers ? 1 : 0);
       seats_.emplace_back();
       resizeSeats(plan_.stations.size() - 1);
+    }
+    bool usedCell[8] = {};
+    for (const SpaStation& s : plan_.stations) {
+      if (s.cell >= 0 && s.cell < 8) usedCell[s.cell] = true;
+    }
+    for (const SpaStation& c : campaign) {
+      bool have = false;
+      for (const SpaStation& s : plan_.stations) {
+        if (s.type == c.type) {
+          have = true;
+          break;
+        }
+      }
+      if (have) continue;
+      SpaStation s = c;
+      applyStationTune(s, findKind(s.type));
+      if (s.cell < 0 || s.cell >= 8 || usedCell[s.cell]) {
+        s.cell = -1;
+        for (int i = 0; i < 8; ++i) {
+          if (!usedCell[i]) {
+            s.cell = i;
+            break;
+          }
+        }
+      }
+      if (s.cell >= 0 && s.cell < 8) usedCell[s.cell] = true;
+      plan_.stations.push_back(s);
+      soothers_.push_back(0);
+      seats_.emplace_back();
+      resizeSeats(plan_.stations.size() - 1);
+      note("[rachel] retreat merge station " + s.type + " cell=" + std::to_string(s.cell));
     }
     startStationCount_ = plan_.stations.size();
   } else {

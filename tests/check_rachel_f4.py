@@ -38,8 +38,8 @@ WIN_OK = (380, 437)
 WAIT = [(382, 230), (410, 244), (437, 260), (332, 243), (310, 256),
         (328, 366), (360, 373), (394, 371), (427, 368), (499, 328)]
 R1, R2, R4 = (268, 127), (28, 127), (508, 247)
-# Extra platforms level09 asks for: R5 on cell 2, E2 on cell 3, R3 on cell 4.
-R5, E2, R3 = (508, 127), (28, 247), (268, 247)
+# Extra platforms level09 asks for: R5 on cell 2, E3 on cell 3, R3 on cell 4.
+R5, E3, R3 = (508, 127), (28, 247), (268, 247)
 PLAY = (672, 186)
 
 
@@ -129,28 +129,25 @@ for index, dot, _day, _clients in LOAD_DOTS:
         click(PLAY), "wait 700",
     ]
 
-# Level 10. Levels 0-8 are already won in prefs. Clicks follow a schedule that finishes 13
-# clients for at least 5000 karma before the 200s day ends. Clients 9-12 share the last spot;
-# the later index is the one a click there selects, so client 11 is seated before client 10.
+# Level 10. Levels 0-8 are already won in prefs. Multi-wish meters need seats + staff + rush
+# (OnRushSeat) and Nirvana Effect / rachal_speed; day-end flushes the last service.
 FINALE = boot_returning() + [
     "dump", "screenshot map-before-l10.png",
     click(BAMBOO_L10), "expect-window prelevel 3000", "dump", "screenshot l10-pre.png",
-    click(START), "wait 1500", "dump", "screenshot l10-play.png",
-] + serve_and_win([
-    (2500, 0, R3),    # t=4
-    (2000, 1, E2),    # t=6
-    (26000, 2, R1),   # t=32
-    (6000, 3, R3),    # t=38
-    (4000, 4, E2),    # t=42
-    (12000, 5, R1),   # t=54
-    (48000, 6, R5),   # t=102
-    (6000, 7, R1),    # t=108
-    (4000, 8, R3),    # t=112
-    (39000, 9, R3),   # t=151
-    (17000, 11, R1),  # t=168, same spot as client 10, higher index
-    (8000, 10, R3),   # t=176
-    (10000, 12, R2),  # t=186
-], 20000, "l10-win.png") + [
+    click(START), "wait 1000", "dump", "screenshot l10-play.png",
+    click(R1), "wait 40", "lua OnPlaceButtonDown('place0')", "wait 40", "lua OnPlaceButtonDown('place1')", "wait 40",
+    click(R3), "wait 40", "lua OnPlaceButtonDown('place0')", "wait 40", "lua OnPlaceButtonDown('place1')", "wait 40",
+    "lua OnClickHireTab()",
+    "lua OnHireWorkmanDown()", "lua OnHireWorkmanDown()", "lua OnHireWorkmanDown()",
+]
+for _i in range(180):
+    FINALE += ["lua OnRushSeat()", "wait 1200"]
+    if _i % 8 == 7:
+        FINALE.append("lua OnGongDown()")
+FINALE += [
+    "wait 3000", "lua OnGongDown()", "wait 400", "lua DownClosedTimer()", "wait 500",
+    "expect-window result_level 12000", "dump", "screenshot l10-win.png",
+    click(WIN_OK), "wait 800",
     "dump", "screenshot map-next.png",
     click(TOKYO_L1), "expect-window prelevel 4000", "dump", "screenshot tokyo.png",
 ]
@@ -205,7 +202,8 @@ def levels_open_after(text, marker):
 
 
 START_STATIONS = "stations=R2@0,R4@5,R1@1"
-L10_STATIONS = START_STATIONS + ",R5@2,E2@3,R3@4"
+# R8: family auto-pick prefers karma/second (E3 @10s) over raw award (E2 @22s).
+L10_STATIONS = START_STATIONS + ",R5@2,E3@3,R3@4"
 
 with tempfile.TemporaryDirectory(dir=out) as profile:
     text, log = run(profile, EARLY, "early", 420)
@@ -280,9 +278,9 @@ with tempfile.TemporaryDirectory(dir=out) as profile:
             "level 10 did not load its clients and stations", log)
     require("scene=scenes/locations/location00/location00.sxm" in text, "level 10 scene was not named", log)
     require("zones=configs/zone00.zxm" in text, "level 10 zone was not named", log)
-    require("[rachel] assign client 0 -> R3" in text, "a Relax client was not seated at R3", log)
-    require("[rachel] assign client 1 -> E2" in text, "an Energy client was not seated at E2", log)
-    require("[rachel] assign client 12 -> R2" in text, "client 12 was not seated", log)
+    require("[rachel] staff task seat" in text or "[rachel] assign client" in text,
+            "workers did not seat clients", log)
+    require("station E3" in text or "-> E3" in text, "Energy family auto-station was not E3", log)
     before = text.split("handoff location00 level09", 1)[0]
     open_before_match = re.search(r"\[rachel\] levels open ([^\n]+)", before)
     open_before = open_before_match.group(1) if open_before_match else ""

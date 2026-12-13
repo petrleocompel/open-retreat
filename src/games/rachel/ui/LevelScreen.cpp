@@ -446,6 +446,11 @@ void LevelScreen::onHireAssistantDown() {
   else log("[rachel] OnHireAssistantDown");
 }
 
+void LevelScreen::rushSeat() {
+  if (sim_) sim_->rushSeat();
+  else log("[rachel] OnRushSeat ignored");
+}
+
 void LevelScreen::onPlaceButtonDown(const std::string& placeId) {
   if (sim_) sim_->buySeat(placeId);
 }

@@ -77,6 +77,7 @@ class GameController {
   void onClickHireTab();
   void onHireWorkmanDown();
   void onHireAssistantDown();
+  void onRushSeat();
   void onPlaceButtonDown(const std::string& placeId);
   void onFixButtonDown();
   void onCleanButtonDown();

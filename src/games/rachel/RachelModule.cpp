@@ -93,6 +93,23 @@ void buyRetreat(ScriptContext& ctx) {
   if (auto* game = controller(ctx)) game->onBuyRetreat();
 }
 
+void buyRetreatButton(ScriptContext& ctx) {
+  // buy_location_dialog1.lua — same map purchase path as OnBuyRetreatButtunClick.
+  buyRetreat(ctx);
+}
+
+void initBuyLocation0(ScriptContext& ctx) {
+  ctx.log.write("[rachel] InitBuyLocationDialog0 (insufficient-funds / continue-to-map)");
+}
+
+void initBuyLocation1(ScriptContext& ctx) {
+  ctx.log.write("[rachel] InitBuyLocationDialog1 (buy-retreat offer; cost_locations)");
+}
+
+void initOpenNewRetreat(ScriptContext& ctx) {
+  ctx.log.write("[rachel] InitOpenNewRetreatDialog");
+}
+
 void startLevel(ScriptContext& ctx) {
   if (auto* game = controller(ctx)) game->onStartLevel();
 }
@@ -143,6 +160,10 @@ void hireWorkmanDown(ScriptContext& ctx) {
 
 void hireAssistantDown(ScriptContext& ctx) {
   if (auto* game = controller(ctx)) game->onHireAssistantDown();
+}
+
+void rushSeat(ScriptContext& ctx) {
+  if (auto* game = controller(ctx)) game->onRushSeat();
 }
 
 void placeButtonDown(ScriptContext& ctx, std::string placeId, std::string) {
@@ -448,6 +469,10 @@ class RachelModule : public script::GameModule {
     script::bind<levelDown>(L, ctx, "OnLevelDown");
     script::bind<continueLevel>(L, ctx, "OnContinueButtonDown");
     script::bind<buyRetreat>(L, ctx, "OnBuyRetreatButtunClick");
+    script::bind<buyRetreatButton>(L, ctx, "OnBuyRetreatButton");
+    script::bind<initBuyLocation0>(L, ctx, "InitBuyLocationDialog0");
+    script::bind<initBuyLocation1>(L, ctx, "InitBuyLocationDialog1");
+    script::bind<initOpenNewRetreat>(L, ctx, "InitOpenNewRetreatDialog");
     script::bind<startLevel>(L, ctx, "OnStartLevel");
     script::bind<initPreLevel>(L, ctx, "InitPreLevelWindow");
     script::bind<retryLevel>(L, ctx, "OnRetry");
@@ -461,6 +486,7 @@ class RachelModule : public script::GameModule {
     script::bind<clickHireTab>(L, ctx, "OnClickHireTab");
     script::bind<hireWorkmanDown>(L, ctx, "OnHireWorkmanDown");
     script::bind<hireAssistantDown>(L, ctx, "OnHireAssistantDown");
+    script::bind<rushSeat>(L, ctx, "OnRushSeat");
     script::bind<placeButtonDown>(L, ctx, "OnPlaceButtonDown");
     script::bind<fixButtonDown>(L, ctx, "OnFixButtonDown");
     script::bind<cleanButtonDown>(L, ctx, "OnCleanButtonDown");

@@ -46,6 +46,7 @@ class LevelScreen : public SceneScreen {
   void onClickHireTab();
   void onHireWorkmanDown();
   void onHireAssistantDown();
+  void rushSeat();
   void onPlaceButtonDown(const std::string& placeId);
   void onFixButtonDown();
   void onCleanButtonDown();
