@@ -2,7 +2,7 @@
 
 // The Lua side of a scene (docs/design/rachel.md section 3.3, port/GAP-M2.md section 5). Scene-local scripts (script,
 // in_script, out_script) are compiled once, after the $this / $owner macros are replaced by quoted ids, and run with pcall
-// in an environment that holds the scene verbs (setSt, setStateIfState, setStateIfnState) and reads and writes every other
+// in an environment that holds the scene verbs (setSt, setStateIfState/nState, setStateIfTag/nTag) and reads and writes every other
 // name in the globals. Window scripts (window_script, in_window_script, out_window_script) are main-state Lua: they may
 // open dialogs, so they are injected into Main (ScriptSink::runInScript) instead.
 

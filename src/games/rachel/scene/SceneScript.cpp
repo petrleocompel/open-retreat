@@ -82,6 +82,23 @@ int verbSetStateIf(lua_State* L) {
   return 0;
 }
 
+// setStateIfTag(object, state, condObject, teg): `object` to `state` when condObject->t equals teg;
+// setStateIfnTag when it does not. Retail scripts spell it Tag; getTeg/setTeg use the same SceneObject::t.
+template <bool Is>
+int verbSetStateIfTag(lua_State* L) {
+  Scene* s = sceneOf(L);
+  if (!s) return 0;
+  const SceneObject* cond = s->find(argString(L, 3));
+  if (!cond) {
+    s->warnOnce("[rachel] scene " + s->path() + ": " + script::nativeNameOf(L) + " tests unknown object '" +
+                argString(L, 3) + "'");
+    return 0;
+  }
+  const int want = static_cast<int>(lua_tonumber(L, 4));
+  if ((cond->t == want) == Is) s->setState(argString(L, 1), argString(L, 2));
+  return 0;
+}
+
 // Lua is C: nothing may escape a native.
 template <lua_CFunction Fn>
 int guarded(lua_State* L) {
@@ -149,7 +166,9 @@ void SceneScript::pushVerbs(lua_State* L, script::ScriptContext& ctx, int sceneI
                {"setTeg", &guarded<verbSetTeg>},
                {"setFrame", &guarded<verbSetFrame>},
                {"setStateIfState", &guarded<verbSetStateIf<true>>},
-               {"setStateIfnState", &guarded<verbSetStateIf<false>>}};
+               {"setStateIfnState", &guarded<verbSetStateIf<false>>},
+               {"setStateIfTag", &guarded<verbSetStateIfTag<true>>},
+               {"setStateIfnTag", &guarded<verbSetStateIfTag<false>>}};
   for (const auto& v : verbs) {
     lua_pushstring(L, v.name);
     lua_pushlightuserdata(L, &ctx);

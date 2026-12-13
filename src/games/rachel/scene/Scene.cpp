@@ -152,6 +152,17 @@ void Scene::startObject(SceneObject& obj) {
   const std::string& initial = obj.doc().attrs.get("st");
   // Static objects often say st="normal" without defining any states. Templates are expanded while the document is parsed.
   if (!initial.empty() && !obj.state && !obj.doc().states.empty()) setState(obj, initial);
+  // Hire +/- and similar buttons declare up/over/down but omit st=. Without an idle state,
+  // setStateIfState(... 'up') hover chains never start under ordinary mouse input. Limit the
+  // default to mouse-handled objects so decorative state machines do not suddenly run in_scripts.
+  if (!obj.state && !obj.doc().states.empty() && initial.empty()) {
+    const ObjectDoc& d = obj.doc();
+    if (d.mouseIn.present || d.mouseOut.present || d.mouseDown.present || d.mouseUp.present) {
+      if (obj.findState("up")) setState(obj, "up");
+      else if (obj.findState("normal")) setState(obj, "normal");
+      else setState(obj, d.states.front().id);
+    }
+  }
   for (std::size_t i = 0; i < obj.children().size(); ++i) startObject(*obj.children()[i]);
 }
 
@@ -286,16 +297,41 @@ void Scene::update(double nowMs) {
 
 // ---- input ----
 
+// Bottom HUD tabs share one slot; only the open tab's body (platforms, stations, drinks, …) should draw and
+// receive hits. Closed tabs keep their header frame hittable so the player can switch.
+static bool isHudTab(const SceneObject& o) {
+  const std::string& id = o.id();
+  return id == "tab_Hire" || id == "tab_Build" || id == "tab_Improvements";
+}
+
+static bool hudTabShowsBody(const SceneObject& o) { return o.stateId() == "open"; }
+
 SceneObject* Scene::hitIn(const std::vector<std::unique_ptr<SceneObject>>& list, float x, float y) const {
   for (auto it = list.rbegin(); it != list.rend(); ++it) {
     const SceneObject& o = **it;
     if (!o.visible) continue;
-    if (SceneObject* c = hitIn(o.children(), x, y)) return c;
+    if (!(isHudTab(o) && !hudTabShowsBody(o))) {
+      if (SceneObject* c = hitIn(o.children(), x, y)) return c;
+    }
     // A hit-testable caption with no handlers must leave the click to the button underneath.
     const ObjectDoc& d = o.doc();
     if (o.kind == ObjectKind::Text && !d.mouseIn.present && !d.mouseOut.present &&
         !d.mouseDown.present && !d.mouseUp.present) continue;
-    if (hits(o, x, y)) return it->get();
+    if (!hits(o, x, y)) continue;
+    // Open Hire/Build/Improvements chrome is a wide frame that covers sibling tab headers.
+    // Prefer a closed sibling header so ordinary mouse input can switch tabs.
+    if (isHudTab(o) && hudTabShowsBody(o)) {
+      bool siblingHeader = false;
+      for (const auto& sib : list) {
+        if (sib.get() == &o || !sib->visible || !isHudTab(*sib) || hudTabShowsBody(*sib)) continue;
+        if (hits(*sib, x, y)) {
+          siblingHeader = true;
+          break;
+        }
+      }
+      if (siblingHeader) continue;
+    }
+    return it->get();
   }
   return nullptr;
 }
@@ -405,6 +441,7 @@ void Scene::drawObject(gfx::Renderer& r, const SceneObject& obj, gfx::PointF par
     case ObjectKind::Text: drawText(r, obj, pos, a); break;
     case ObjectKind::ButtonLogo: drawLogo(r, obj, pos, a); break;
   }
+  if (isHudTab(obj) && !hudTabShowsBody(obj)) return;
   for (const auto& c : obj.children()) drawObject(r, *c, pos, a);
 }
 
