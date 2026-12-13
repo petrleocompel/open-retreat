@@ -4,8 +4,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <optional>
+#include <string_view>
 #include <vector>
 
+#include "games/rachel/scene/SceneObjects.h"
 #include "games/rachel/ui/LevelScreen.h"
 #include "games/rachel/ui/MainMenuScreen.h"
 #include "games/rachel/ui/SceneScreen.h"
@@ -54,6 +56,43 @@ bool parseLevelId(const std::string& id, int& location, int& level) {
 void setLabel(script::ScriptContext& ctx, const char* name, const std::string& text) {
   if (ui::Window* w = ctx.wm.findInTopModal(name))
     if (w->hasLabel()) w->setLabel(text);
+}
+
+SceneObject* childNamed(SceneObject* parent, std::string_view id) {
+  if (!parent) return nullptr;
+  for (const auto& c : parent->children())
+    if (c->id() == id) return c.get();
+  return nullptr;
+}
+
+// Trophy Room shelf / prefs (EXE FUN_0040ff90 / strings.xml captions). upgrades uses tr_ not trg_.
+struct TrophySpec {
+  const char* id;       // CanlTrophy object id (bridge, candle, …)
+  const char* shelf;    // shelf icon (_bridge, …)
+  const char* pref;     // trg_* / tr_upgrades
+  const char* caption;  // string-table key for logs
+};
+
+constexpr TrophySpec kTrophies[] = {
+    {"bridge", "_bridge", "trg_bridge", "Bridge"},
+    {"candle", "_candle", "trg_candle", "Candle"},
+    {"crown", "_crown", "trg_crown", "Diamond Crown"},
+    {"cup", "_cup", "trg_cup", "Gold Cup"},
+    {"g_crown", "_g_crown", "trg_g_crown", "Gold Crown"},
+    {"lotus", "_lotus", "trg_lotus", "Lotus"},
+    {"magic_hands", "_magic_hands", "trg_magic_hands", "Magic Hands"},
+    {"manna", "_manna", "trg_manna", "Karma"},
+    {"medal", "_medal", "trg_medal", "Gold Medal"},
+    {"meditation", "_meditation", "trg_meditation", "Meditating Girl"},
+    {"star", "_star", "trg_star", "Star"},
+    {"teapot", "_teapot", "trg_teapot", "Golden Teapot"},
+    {"upgrades", "_upgrades", "tr_upgrades", "Decor Upgrades"},
+};
+
+bool trophyPrefOn(sdk::UserStore* users, const char* key) {
+  if (!users) return false;
+  const std::string v = users->pref(key, "0");
+  return !v.empty() && v != "0";
 }
 
 // guru_awards is "; "-separated "location0Nlevel0M GOLD! +75" entries. Replacing one flag keeps the others.
@@ -235,13 +274,26 @@ void GameController::toMenu(int, int) { swapTo(menu_.get()); }
 // 0x477a60.
 void GameController::trophyRoom(int, int) {
   swapTo(sceneScreen(trophies_, "CanlTrophyRoomScreen", "scenes/trophy_room/trophy_room.sxm"));
+  refreshTrophies();
 }
 
 // 0x477af0: back to the screen of the state the row leads to.
 void GameController::closeTrophies(int, int to) {
   if (to == 1) swapTo(menu_.get());
-  else if (to == 6 || to == 3) swapTo(sceneScreen(map_, "CanlMapScreen", "scenes/map_screen/map_screen.sxm"));
-  else notYet(0, to);
+  else if (to == 6 || to == 3) {
+    swapTo(sceneScreen(map_, "CanlMapScreen", "scenes/map_screen/map_screen.sxm"));
+    refreshMap();
+  } else {
+    notYet(0, to);
+  }
+}
+
+void GameController::onTrophiesButtonDown() {
+  // Menu binder FUN_004c3320 posts 0xf; map binder FUN_004c6fa0 posts 0x10; level uses 0xe.
+  if (state_ == 1) postEvent(0xf);
+  else if (state_ == 6 || state_ == 3) postEvent(0x10);
+  else if (state_ == 7) postEvent(0xe);
+  else ctx_.log.write("[rachel] OnTrophiesButtonDown ignored in fsm " + num(state_));
 }
 
 // 0x477b60. without_crown (Continue → map) when fewer than 50 GOLD crowns; else with_crown (Main Menu).
@@ -361,14 +413,15 @@ void GameController::refreshMap() {
   if (auto* paper = scene->find("newspaper")) paper->visible = false;
   int savedLoc = -1, savedLvl = -1;
   std::string user = "(none)";
-  if (sdk::UserStore* users = ctx_.users.get()) {
+  sdk::UserStore* users = ctx_.users.get();
+  if (users) {
     if (users->current() >= 0) user = users->currentName();
     savedLoc = std::atoi(users->pref("last_location", "-1").c_str());
     savedLvl = std::atoi(users->pref("last_level", "-1").c_str());
   }
   const bool cont = savedLoc >= 0 && savedLvl >= 0 && levelOpen(savedLoc, savedLvl);
   if (scene->find("play_button")) scene->setState("play_button", cont ? "normal" : "disabled");
-  std::string locked, open;
+  std::string locked, open, crowns, days;
   for (int loc = 0; loc < 5; ++loc) {
     char place[32];
     std::snprintf(place, sizeof place, "location0%d", loc);
@@ -377,16 +430,61 @@ void GameController::refreshMap() {
     for (int lvl = 0; lvl < 10; ++lvl) {
       char id[40];
       std::snprintf(id, sizeof id, "location0%dlevel0%d", loc, lvl);
+      SceneObject* dot = scene->find(id);
       const bool isOpen = levelOpen(loc, lvl);
-      if (scene->find(id)) scene->setState(id, isOpen ? "current" : "disabled");
-      if (isOpen) open += std::string(open.empty() ? "" : " ") + id;
-      if (!isOpen && lvl == 0) locked += std::string(locked.empty() ? "" : " ") + place;
+      const bool done = levelDone(loc, lvl);
+      if (!dot) {
+        if (isOpen) open += std::string(open.empty() ? "" : " ") + id;
+        if (!isOpen && lvl == 0) locked += std::string(locked.empty() ? "" : " ") + place;
+        continue;
+      }
+      // EXE FUN_004cb210 / FUN_004cb510: completed days → normal + crown frame; frontier → current + day %.
+      // Day label is absolute 1..50: level+1 + location*10 (FUN_004ca4a0, format "%d").
+      char day[8];
+      std::snprintf(day, sizeof day, "%d", lvl + 1 + loc * 10);
+      if (SceneObject* num = childNamed(dot, "level_num")) scene->setText(*num, day);
+
+      GuruTier tier = GuruTier::None;
+      if (users && done) {
+        char guruKey[40];
+        std::snprintf(guruKey, sizeof guruKey, "guru_location0%dlevel0%d", loc, lvl);
+        tier = parseGuruTier(users->pref(guruKey));
+      }
+
+      if (!isOpen) {
+        scene->setState(*dot, "disabled");
+        if (lvl == 0) locked += std::string(locked.empty() ? "" : " ") + place;
+      } else if (done) {
+        scene->setState(*dot, "normal");
+        if (SceneObject* crown = childNamed(dot, "crown")) {
+          if (tier == GuruTier::Gold) {
+            crown->frame = "crown_gold_s";
+            crown->visible = true;
+            crowns += std::string(crowns.empty() ? "" : " ") + id + "=G";
+          } else if (tier == GuruTier::Silver) {
+            crown->frame = "crown_silver_s";
+            crown->visible = true;
+            crowns += std::string(crowns.empty() ? "" : " ") + id + "=S";
+          } else {
+            crown->frame.clear();
+            crown->visible = false;
+          }
+        }
+        open += std::string(open.empty() ? "" : " ") + id;
+        days += std::string(days.empty() ? "" : " ") + std::string(id) + "=" + day;
+      } else {
+        scene->setState(*dot, "current");
+        open += std::string(open.empty() ? "" : " ") + id;
+        days += std::string(days.empty() ? "" : " ") + std::string(id) + "=" + day;
+      }
     }
   }
   const LevelGoals bamboo = goalsOf(0, 0);
   ctx_.log.write("[rachel] map " + (bamboo.place.empty() ? std::string("location00") : bamboo.place) + " open; locked " +
                  locked);
   ctx_.log.write("[rachel] levels open " + open);
+  if (!days.empty()) ctx_.log.write("[rachel] map days " + days);
+  if (!crowns.empty()) ctx_.log.write("[rachel] map crowns " + crowns);
   if (cont) {
     char id[40];
     std::snprintf(id, sizeof id, "location0%d level0%d", savedLoc, savedLvl);
@@ -394,6 +492,47 @@ void GameController::refreshMap() {
   } else {
     ctx_.log.write("[rachel] user " + user + " continue none");
   }
+}
+
+void GameController::refreshTrophies() {
+  Scene* scene = trophies_ ? trophies_->scene() : nullptr;
+  if (!scene) return;
+  sdk::UserStore* users = ctx_.users.get();
+
+  // Verifiable grants from EXE/strings (document the rest as unknown counters).
+  // Gold Crown: all 50 days GOLD (FUN_0040ece0 tallies gold slots ≥ 50).
+  int gold = 0;
+  if (users) {
+    for (int loc = 0; loc < 5; ++loc)
+      for (int lvl = 0; lvl < 10; ++lvl) {
+        char key[40];
+        std::snprintf(key, sizeof key, "guru_location0%dlevel0%d", loc, lvl);
+        if (parseGuruTier(users->pref(key)) == GuruTier::Gold) ++gold;
+      }
+  }
+  if (gold >= 50 && !trophyPrefOn(users, "trg_g_crown")) {
+    putPref("trg_g_crown", "1");
+    ctx_.log.write("[rachel] trophy grant Gold Crown (50 GOLD)");
+  }
+  // Bridge: all four later retreats unlocked (FUN_0040e830 needs four extension flags).
+  if (levelOpen(4, 0) && !trophyPrefOn(users, "trg_bridge")) {
+    putPref("trg_bridge", "1");
+    ctx_.log.write("[rachel] trophy grant Bridge (all retreats unlocked)");
+  }
+
+  std::string shown;
+  for (const TrophySpec& t : kTrophies) {
+    const bool earned = trophyPrefOn(users, t.pref);
+    if (SceneObject* shelf = scene->find(t.shelf)) {
+      if (earned) scene->setState(*shelf, "visible");
+      else scene->setState(*shelf, "invisible");
+    }
+    if (earned) {
+      if (!shown.empty()) shown += " ";
+      shown += t.id;
+    }
+  }
+  ctx_.log.write("[rachel] trophy room awards" + (shown.empty() ? std::string(" (none)") : " " + shown));
 }
 
 // OnLevelDown (0x4c8620). The original always posts 0xb when the dot has a parent; locked dots are not hit-testable.

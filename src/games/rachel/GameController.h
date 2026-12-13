@@ -51,6 +51,8 @@ class GameController {
   // final win before scene_08 (FUN_00478e40).
   void onCloseFinalScreen(int choice);
   void onTrophyRoomClose() { postEvent(0x11); }
+  // OnTrophiesButtonDown: menu posts 0xf, map posts 0x10, level posts 0xe (FSM rows in rachel-menu.md §3.3).
+  void onTrophiesButtonDown();
   // OnLevelDown(id): id is location0Nlevel0M. A locked level is logged and does not post 0xb.
   void onLevelDown(const std::string& id);
   // OnContinueButtonDown: the map's play button, at the saved last_location / last_level.
@@ -125,6 +127,8 @@ class GameController {
   void startLevel(int from, int to);    // 0x476800: CanlLevelScreen, then the pre-level dialog
   void notYet(int from, int to);        // the level-result rows (M4)
   void refreshMap();
+  // Trophy Room: grant prefs we can verify, show earned shelf icons (`_bridge` …).
+  void refreshTrophies();
   void openPreLevel();
   void beginSpa(bool resume);
   // First visit to location 1–4 level 0: location intro comic (FUN_00476c30), then OnSkipComics → level.

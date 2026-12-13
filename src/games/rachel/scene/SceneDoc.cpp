@@ -106,6 +106,8 @@ void readState(const pugi::xml_node& n, StateDoc& st) {
   for (pugi::xml_node a = n.child("animators").child("animator"); a; a = a.next_sibling("animator"))
     st.animators.push_back({a.attribute("type").value(), attrsOf(a, {"type"})});
   readSets(n.child("in_sets"), st.inSets);
+  // Map level_template and many other states put enter sets in <sets>, not <in_sets>.
+  if (st.inSets.empty()) readSets(n.child("sets"), st.inSets);
   readSets(n.child("out_sets"), st.outSets);
   st.inScript = rawText(n.child("in_script"));
   // Shipped scenes put a state's enter script in <script>, not <in_script>.

@@ -81,6 +81,14 @@ void returnToMenu(ScriptContext& ctx) {
   if (auto* game = controller(ctx)) game->postEvent(0xa);
 }
 
+void trophiesButton(ScriptContext& ctx) {
+  if (auto* game = controller(ctx)) game->onTrophiesButtonDown();
+}
+
+void trophyRoomClose(ScriptContext& ctx) {
+  if (auto* game = controller(ctx)) game->onTrophyRoomClose();
+}
+
 void levelDown(ScriptContext& ctx, std::string id) {
   if (auto* game = controller(ctx)) game->onLevelDown(id);
 }
@@ -493,6 +501,8 @@ class RachelModule : public script::GameModule {
     script::bind<closeFinalScreen>(L, ctx, "OnCloseFinalScreen");
     script::bind<returnToMenu>(L, ctx, "OnMainButtonDown");
     script::bind<returnToMenu>(L, ctx, "ReturnToMainMenu");
+    script::bind<trophiesButton>(L, ctx, "OnTrophiesButtonDown");
+    script::bind<trophyRoomClose>(L, ctx, "OnTrophyRoomClose");
     script::bind<levelDown>(L, ctx, "OnLevelDown");
     script::bind<continueLevel>(L, ctx, "OnContinueButtonDown");
     script::bind<buyRetreat>(L, ctx, "OnBuyRetreatButtunClick");
@@ -607,6 +617,7 @@ class RachelModule : public script::GameModule {
           "OnSplashClick",
           "OnAppearTrophyAward",
           "OnDiappearTrophyAward",
+          "OnTrophyViewComplete",
           "OnGuruAwardDisappeared",
           "OnCompliteMultiplyEffect",
           "OnCrystalActive",
