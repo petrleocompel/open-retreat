@@ -70,6 +70,9 @@ void disarmClientChrome(SceneObject& client) {
     } else if (c->id() == "panel") {
       c->hitTest = false;
       for (const auto& gc : c->children()) gc->hitTest = false;
+    } else if (c->id() == "visible_buf") {
+      c->hitTest = false;
+      for (const auto& gc : c->children()) gc->hitTest = false;
     } else if (c->id() == "indicator" || c->id() == "prog0" || c->id() == "contour" ||
                c->id() == "waiting_timer" || c->id() == "purple_timer" || c->id() == "help" || c->id() == "corrupt" ||
                c->id() == "whattodo" || c->id() == "small" || c->id() == "big" || c->id() == "splash" ||
@@ -78,6 +81,52 @@ void disarmClientChrome(SceneObject& client) {
       c->hitTest = false;
     }
   }
+}
+
+SceneObject* findDescendant(SceneObject& parent, std::string_view id) {
+  for (const auto& c : parent.children()) {
+    if (c->id() == id) return c.get();
+    if (SceneObject* nested = findDescendant(*c, id)) return nested;
+  }
+  return nullptr;
+}
+
+// Map remaining fraction [0,1] onto ct_/ct1_/tg_ frame 0..59 (0 = full ring, 59 = empty).
+std::string timerFrameName(const char* prefix, float remain01) {
+  const float t = std::clamp(remain01, 0.f, 1.f);
+  const int frame = std::clamp(static_cast<int>(std::lround((1.f - t) * 59.f)), 0, 59);
+  char buf[16];
+  std::snprintf(buf, sizeof buf, "%s%02d", prefix, frame);
+  return buf;
+}
+
+void setTimerObject(Scene& scene, SceneObject* timer, bool on, const char* prefix, float remain01) {
+  if (!timer) return;
+  timer->hitTest = false;
+  if (!on) {
+    if (timer->doc().state("invisible")) scene.setState(*timer, "invisible");
+    else timer->visible = false;
+    return;
+  }
+  // Prefer static visible + manual frame so SpaSim remaining time owns the rate (not TFrameAnimator delay).
+  if (timer->doc().state("visible")) scene.setState(*timer, "visible");
+  else timer->visible = true;
+  timer->visible = true;
+  if (prefix && prefix[0]) timer->frame = timerFrameName(prefix, remain01);
+}
+
+void setProg0(Scene& scene, SceneObject* prog, bool on, bool blink) {
+  if (!prog) return;
+  prog->hitTest = false;
+  if (!on) {
+    if (prog->doc().state("invisible")) scene.setState(*prog, "invisible");
+    else prog->visible = false;
+    return;
+  }
+  const char* want = blink && prog->doc().state("blink") ? "blink" : "visible";
+  if (prog->doc().state(want)) scene.setState(*prog, want);
+  else prog->visible = true;
+  prog->visible = true;
 }
 
 void hideChromeChild(SceneObject* obj) {
@@ -326,8 +375,9 @@ void LevelScreen::syncClientChrome(SceneObject& client, int index, const std::st
   SceneObject* panel = childOf(client, "panel");
   if (!panel) return;
 
+  // Icons only — waiting_timer / prog0 / purple_timer are driven by syncClientTimers (R18).
   const char* iconIds[] = {"whattodo", "big", "small", "corrupt", "indicator", "effect_nirvana_icon", "help",
-                           "splash", "prog0", "waiting_timer", "purple_timer"};
+                           "splash"};
   for (const char* id : iconIds) hideChromeChild(childOf(*panel, id));
   // Contour / emotion stay quiet; panel itself carries sit offset + icon children.
   hideChromeChild(childOf(client, "contour"));
@@ -374,6 +424,50 @@ void LevelScreen::syncClientChrome(SceneObject& client, int index, const std::st
   icon->hitTest = false;
 }
 
+void LevelScreen::syncClientTimers(SceneObject& client, int index, const SpaSim::SpaWalker& w) {
+  Scene* level = scene();
+  if (!level) return;
+  SceneObject* panel = childOf(client, "panel");
+  SceneObject* buf = panel ? childOf(*panel, "visible_buf") : nullptr;
+  SceneObject* waiting = buf ? childOf(*buf, "waiting_timer") : findDescendant(client, "waiting_timer");
+  SceneObject* prog = buf ? childOf(*buf, "prog0") : findDescendant(client, "prog0");
+  SceneObject* purple = panel ? childOf(*panel, "purple_timer") : findDescendant(client, "purple_timer");
+  if (buf) {
+    buf->visible = true;
+    buf->hitTest = false;
+  }
+
+  const std::string& mode = w.timerMode;
+  const bool waitOrServe = mode == "wait" || mode == "serve";
+  const bool ready = mode == "ready";
+  setTimerObject(*level, waiting, waitOrServe, "ct1_", w.timerProgress);
+  setTimerObject(*level, purple, ready, "tg_", w.timerProgress);
+  // prog0 marks an active wait/serve ring while the client is planted; blink while Ready for gong.
+  setProg0(*level, prog, waitOrServe || ready, ready);
+
+  if (static_cast<std::size_t>(index) >= clientTimerModes_.size()) return;
+  const int frame = (waitOrServe || ready)
+                        ? std::clamp(static_cast<int>(std::lround((1.f - std::clamp(w.timerProgress, 0.f, 1.f)) * 59.f)),
+                                     0, 59)
+                        : -1;
+  const bool modeChanged = clientTimerModes_[static_cast<std::size_t>(index)] != mode;
+  const int prevFrame = clientTimerFrames_[static_cast<std::size_t>(index)];
+  // Log mode changes and ~10% steps so acceptance can prove motion without spamming every tick.
+  const bool stepped = frame >= 0 && (prevFrame < 0 || std::abs(frame - prevFrame) >= 6);
+  if (modeChanged || stepped) {
+    char bufLog[160];
+    if (mode.empty()) {
+      std::snprintf(bufLog, sizeof bufLog, "[rachel] tclient timer client %d mode=clear", index);
+    } else {
+      std::snprintf(bufLog, sizeof bufLog, "[rachel] tclient timer client %d mode=%s remain=%.2f frame=%d", index,
+                    mode.c_str(), w.timerProgress, frame);
+    }
+    log(bufLog);
+    clientTimerModes_[static_cast<std::size_t>(index)] = mode;
+    clientTimerFrames_[static_cast<std::size_t>(index)] = frame;
+  }
+}
+
 void LevelScreen::syncClients() {
   Scene* level = scene();
   if (!level || !sim_) return;
@@ -381,6 +475,8 @@ void LevelScreen::syncClients() {
     clientsArmed_ = true;
     clientArchetypes_.clear();
     clientChromeKinds_.clear();
+    clientTimerModes_.clear();
+    clientTimerFrames_.clear();
     for (int i = 0;; ++i) {
       SceneObject* client = level->find("client" + std::to_string(i));
       if (!client) break;
@@ -389,6 +485,8 @@ void LevelScreen::syncClients() {
       disarmClientChrome(*client);
       clientArchetypes_.push_back({});
       clientChromeKinds_.push_back({});
+      clientTimerModes_.push_back({});
+      clientTimerFrames_.push_back(-1);
     }
   }
   std::vector<std::string> spriteKind(clientArchetypes_.size());
@@ -448,10 +546,18 @@ void LevelScreen::syncClients() {
       }
     }
     syncClientChrome(*client, w.index, spriteKind[static_cast<std::size_t>(w.index)], sittingSidet);
+    syncClientTimers(*client, w.index, w);
   }
   for (std::size_t i = 0; i < seen.size(); ++i) {
     if (seen[i]) continue;
-    if (SceneObject* client = level->find("client" + std::to_string(i))) client->visible = false;
+    if (SceneObject* client = level->find("client" + std::to_string(i))) {
+      client->visible = false;
+      if (i < clientTimerModes_.size() && !clientTimerModes_[i].empty()) {
+        SpaSim::SpaWalker cleared;
+        cleared.index = static_cast<int>(i);
+        syncClientTimers(*client, static_cast<int>(i), cleared);
+      }
+    }
     if (i < clientChromeKinds_.size()) clientChromeKinds_[i].clear();
   }
 }
@@ -506,6 +612,9 @@ void LevelScreen::retry() {
   spriteNoted_ = false;
   clientsArmed_ = false;
   clientArchetypes_.clear();
+  clientChromeKinds_.clear();
+  clientTimerModes_.clear();
+  clientTimerFrames_.clear();
   goalClientsLeft_ = -1;
   award_ = {};
   snapshotCleared_ = false;

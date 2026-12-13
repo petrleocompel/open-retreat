@@ -480,6 +480,10 @@ class SpaSim {
     std::string station;    // seated station type while serving/ready, else empty
     bool trauma = false;    // easy/hard trauma sprite active
     bool soothed = false;   // worker built soothers on this visit (R13 particle spawn)
+    // Read-only progress chrome (R18). SpaSim keeps timing authority; LevelScreen drives scene timers.
+    // mode: "" | "wait" | "serve" | "ready". progress is remaining fraction in [0,1].
+    std::string timerMode;
+    float timerProgress = 0;
   };
   std::vector<SpaWalker> walkers() const;
 
@@ -509,6 +513,7 @@ class SpaSim {
     Phase phase = Phase::Scheduled;
     int station = -1;
     double serveLeft = 0;
+    double serveTotal = 0;  // runtime-only duration for serve progress (not in spa_level.txt)
     int award = 0;  // pending karma for services not yet sent to Nirvana
     gfx::PointF pos{};
     gfx::PointF from{};

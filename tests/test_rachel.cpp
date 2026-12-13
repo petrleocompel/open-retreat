@@ -347,6 +347,78 @@ TEST_CASE("rachel spa: a client walks door, waiting spot, station, exit") {
   CHECK(ats >= 2);
 }
 
+TEST_CASE("rachel spa: walker timer progress follows patience and service remaining") {
+  games::rachel::SpaLevelPlan plan;
+  plan.goals.clients = 2;
+  plan.goals.karma = 500;
+  plan.daySeconds = 60;
+  plan.gongDelay = 10;
+  plan.hasDoor = false;
+  plan.waiting = {{40, 0}};
+  plan.clients.push_back({0, 20, {"R4"}, {}});
+  plan.clients[0].startNirvana = 9;
+  {
+    games::rachel::SpaStation st;
+    st.type = "R4";
+    st.clientTime = 10;
+    st.seats = 1;
+    st.intakeManna = 100;
+    plan.stations.push_back(st);
+  }
+
+  games::rachel::SpaSim sim(plan, [](const std::string&) {});
+  sim.placeStation("R4", 40, 40);
+  sim.start();
+  sim.tick(0.01);
+  REQUIRE(sim.walkers().size() == 1);
+  CHECK(sim.walkers()[0].timerMode == "wait");
+  CHECK(sim.walkers()[0].timerProgress == doctest::Approx(1.0).epsilon(0.05));
+  sim.tick(10);
+  REQUIRE(sim.walkers().size() == 1);
+  CHECK(sim.walkers()[0].timerMode == "wait");
+  CHECK(sim.walkers()[0].timerProgress == doctest::Approx(0.5).epsilon(0.08));
+  REQUIRE(sim.press(40, 0));
+  REQUIRE(sim.press(40, 40));
+  REQUIRE(sim.walkers().size() == 1);
+  CHECK(sim.walkers()[0].timerMode == "serve");
+  CHECK(sim.walkers()[0].timerProgress == doctest::Approx(1.0).epsilon(0.05));
+  sim.tick(5);
+  REQUIRE(sim.walkers().size() == 1);
+  CHECK(sim.walkers()[0].timerMode == "serve");
+  CHECK(sim.walkers()[0].timerProgress == doctest::Approx(0.5).epsilon(0.08));
+  sim.tick(4.9);
+  REQUIRE(sim.walkers().size() == 1);
+  CHECK(sim.walkers()[0].timerMode == "serve");
+  CHECK(sim.walkers()[0].timerProgress == doctest::Approx(0.01).epsilon(0.05));
+  sim.tick(0.2);
+  REQUIRE(sim.walkers().size() == 1);
+  CHECK(sim.walkers()[0].timerMode == "ready");
+  CHECK(sim.walkers()[0].timerProgress > 0.7f);
+  // Continue mid-serve must keep remaining fraction, not restart at 1.0.
+  games::rachel::SpaLevelPlan plan2 = plan;
+  games::rachel::SpaSim first(plan2, [](const std::string&) {});
+  first.placeStation("R4", 40, 40);
+  first.start();
+  first.tick(0.01);
+  REQUIRE(first.press(40, 0));
+  REQUIRE(first.press(40, 40));
+  first.tick(4);
+  const auto mid = first.walkers();
+  REQUIRE(mid.size() == 1);
+  CHECK(mid[0].timerMode == "serve");
+  const float midRemain = mid[0].timerProgress;
+  CHECK(midRemain == doctest::Approx(0.6).epsilon(0.08));
+  const games::rachel::SpaSnapshot snap = first.capture("location00", "level00");
+  first.stop();
+  games::rachel::SpaSim again(plan, [](const std::string&) {});
+  again.placeStation("R4", 40, 40);
+  REQUIRE(again.restore(snap));
+  again.start();
+  REQUIRE(again.walkers().size() == 1);
+  CHECK(again.walkers()[0].timerMode == "serve");
+  CHECK(again.walkers()[0].timerProgress == doctest::Approx(midRemain).epsilon(0.08));
+}
+
 TEST_CASE("rachel spa: a mid-day snapshot restores the clock, the score and the client") {
   games::rachel::SpaLevelPlan plan;
   plan.goals.clients = 2;

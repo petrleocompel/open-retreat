@@ -26,6 +26,7 @@ BAMBOO = (90, 453)
 START = (400, 470)
 C0, C1, C2 = (382, 230), (410, 244), (437, 260)
 R4, R2 = (508, 247), (28, 127)
+FINISH = (761, 60)
 WIN_OK = (380, 437)
 EXIT = (672, 339)
 QUIT_YES = (281, 377)
@@ -94,8 +95,9 @@ mid_user = out / "user-mid"
 mid_log = out / "mid.log"
 mid = run(mid_user, "mid", boot() + [
     "wait 3000", click(C0), click(R4),
-    # Service is 10s. By ~17s client 0 has departed (120 karma) and client 1 is waiting.
-    "wait 14000", "dump", "screenshot mid.png",
+    # Service is 10s then Ready (R2+ remainder_gong); gong to score 120/1 before leaving.
+    "wait 11000", "lua OnGongDown()",
+    "wait 2000", "dump", "screenshot mid.png",
     "lua OnMainButtonDown()", "wait 500", "dump", "screenshot menu.png",
     click(EXIT), "expect-window yes_no_quit 2000", "screenshot quit.png",
     click(QUIT_YES), "wait 300",
@@ -110,7 +112,8 @@ require("[debug] [rachel] prefs flushed" in mid, "confirmed quit did not flush p
 snap = mid_user / "profiles" / "Avery" / "spa_level.txt"
 require(snap.is_file(), "spa_level.txt was not written", mid_log)
 saved = snap.read_text(encoding="utf-8")
-require(saved.startswith("rachel-spa 2\n") or saved.startswith("rachel-spa 1\n"),
+require(saved.startswith("rachel-spa 3\n") or saved.startswith("rachel-spa 2\n") or
+        saved.startswith("rachel-spa 1\n"),
         "snapshot header is wrong", mid_log)
 require("location location00" in saved and "level level00" in saved, "snapshot is not Bamboo L1", mid_log)
 require("karma 120" in saved and "nirvana 1" in saved, "snapshot did not keep 120/1", mid_log)
@@ -146,9 +149,13 @@ win_user = out / "user-win"
 win_log = out / "win.log"
 win = run(win_user, "win", boot() + [
     "wait 3000", click(C0), click(R4),
-    "wait 14000", click(C1), click(R2),
+    "wait 11000", "lua OnGongDown()",
+    "wait 3000", click(C1), click(R2),
     "wait 6000", click(C2), click(R2), click(R4),
-    "wait 12000", "expect-window result_level 8000", "screenshot win.png",
+    "wait 5000", "lua OnGongDown()",
+    "wait 8000", "lua OnGongDown()",
+    "wait 500", click(FINISH),
+    "wait 500", "expect-window result_level 12000", "screenshot win.png",
     click(WIN_OK), "wait 800",
     "quit",
 ], 180)

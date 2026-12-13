@@ -80,6 +80,7 @@ class LevelScreen : public SceneScreen {
   void drawClients(gfx::Renderer& r, gfx::PointF origin, float alpha) const;
   void syncClients();
   void syncClientChrome(SceneObject& client, int index, const std::string& kind, bool sittingSidet);
+  void syncClientTimers(SceneObject& client, int index, const SpaSim::SpaWalker& w);
   void noteSprite();
   void refreshHud();
   void syncGongAndFinish();
@@ -119,6 +120,8 @@ class LevelScreen : public SceneScreen {
   bool clientsArmed_ = false;
   std::vector<std::string> clientArchetypes_;  // body pack applied per clientN
   std::vector<std::string> clientChromeKinds_;  // last wish/trauma chrome kind per clientN
+  std::vector<std::string> clientTimerModes_;   // last timer mode per clientN (wait/serve/ready/"")
+  std::vector<int> clientTimerFrames_;          // last timer frame index per clientN (-1 = off)
   int goalClientsLeft_ = -1;  // last painted goal_cliet_text (remaining client-nirvana goal)
   std::string dialogScript_;
   GuruAward award_;

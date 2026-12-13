@@ -1878,6 +1878,7 @@ void SpaSim::scoreDayEnd() {
     ClientRun& r = runs_[i];
     if (r.phase != Phase::Serving) continue;
     r.serveLeft = 0;
+    r.serveTotal = 0;
   }
   serve(0.001);
   if (readyCount() > 0) sendReady(false);
@@ -1998,6 +1999,7 @@ void SpaSim::serve(double dt) {
     if (r.phase != Phase::Serving) continue;
     r.serveLeft -= serveDt;
     if (r.serveLeft > 0) continue;
+    r.serveTotal = 0;
     const int stationIdx = r.station;
     freeClientSeat(i);
     if (stationIdx >= 0) noteWear(static_cast<std::size_t>(stationIdx));
@@ -2171,6 +2173,7 @@ void SpaSim::tryAssign(int client, int station) {
   double extraTime = 0;
   applyDrinkBonuses(static_cast<std::size_t>(client), station, extra, extraTime);
   r.serveLeft = s.clientTime + extraTime;
+  r.serveTotal = r.serveLeft;
   r.award += base + extra;
   // Mid-day tip into the location purse (karma stays on the award). Lets later retreats afford
   // fixes when start manna is tight without changing Bamboo L1's 420 karma total.
@@ -2485,6 +2488,7 @@ void SpaSim::tickIncidents(double dt) {
       r.phase = Phase::Waiting;
       r.station = -1;
       r.serveLeft = 0;
+      r.serveTotal = 0;
       beginWalk(i, waitPoint(i));
     }
     if (r.phase == Phase::Waiting) {
@@ -2544,6 +2548,20 @@ std::vector<SpaSim::SpaWalker> SpaSim::walkers() const {
                (r.traumaApplied && r.phase == Phase::Waiting &&
                 (traumaPeak(plan_.clients[i].easyTrauma) > 0 || traumaPeak(plan_.clients[i].hardTrauma) > 0));
     w.soothed = r.soothed;
+    // Presentation-only timer fractions (LevelScreen → waiting_timer / prog0 / purple_timer).
+    if (r.phase == Phase::Waiting && !r.walking) {
+      const double budget = std::max(0.001, r.waitBudget);
+      w.timerMode = "wait";
+      w.timerProgress = static_cast<float>(std::clamp((r.waitUntil - time_) / budget, 0.0, 1.0));
+    } else if (r.phase == Phase::Serving) {
+      const double total = std::max(0.001, r.serveTotal > 0 ? r.serveTotal : r.serveLeft);
+      w.timerMode = "serve";
+      w.timerProgress = static_cast<float>(std::clamp(r.serveLeft / total, 0.0, 1.0));
+    } else if (r.phase == Phase::Ready) {
+      const double total = std::max(0.001, plan_.gongDelay > 0 ? plan_.gongDelay : r.readyLeft);
+      w.timerMode = "ready";
+      w.timerProgress = static_cast<float>(std::clamp(r.readyLeft / total, 0.0, 1.0));
+    }
     out.push_back(std::move(w));
   }
   return out;
@@ -3058,6 +3076,15 @@ bool SpaSim::restore(const SpaSnapshot& snap) {
     }
     r.station = c.station;
     r.serveLeft = c.serveLeft;
+    // spa_level.txt has no serveTotal; recover a stable denominator so Continue keeps progress.
+    if (r.phase == Phase::Serving && r.serveLeft > 0) {
+      double total = r.serveLeft;
+      if (r.station >= 0 && static_cast<std::size_t>(r.station) < plan_.stations.size())
+        total = std::max(total, static_cast<double>(plan_.stations[static_cast<std::size_t>(r.station)].clientTime));
+      r.serveTotal = total;
+    } else {
+      r.serveTotal = 0;
+    }
     r.award = c.award;
     r.pos = {c.x, c.y};
     r.dirX = c.dirX;

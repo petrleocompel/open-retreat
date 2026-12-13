@@ -43,7 +43,9 @@ steps = [
     # Client 0 wants only R4. R1 is the same family and is not in the wish.
     "wait 3000", click(C0), click(R1),
     "wait 200", click(R4),
-    "wait 12000", "dump", "screenshot penalty.png",
+    # R2+: service → Ready (remainder_gong 15s); gong to depart.
+    "wait 11000", "lua OnGongDown()",
+    "wait 1000", "dump", "screenshot penalty.png",
 ]
 script = out / "penalty.script"
 log = out / "penalty.log"
