@@ -61,4 +61,24 @@ GuruAward scoreGuruAward(int nirvana, int karma, const LevelGoals& goals) {
   return out;
 }
 
+GuruTier parseGuruTier(std::string_view text) {
+  if (text.find("GOLD") != std::string_view::npos) return GuruTier::Gold;
+  if (text.find("SILVER") != std::string_view::npos) return GuruTier::Silver;
+  return GuruTier::None;
+}
+
+int guruTierRank(GuruTier tier) {
+  switch (tier) {
+    case GuruTier::Gold:
+      return 2;
+    case GuruTier::Silver:
+      return 1;
+    case GuruTier::None:
+      return 0;
+  }
+  return 0;
+}
+
+bool guruTierBetter(GuruTier earned, GuruTier stored) { return guruTierRank(earned) > guruTierRank(stored); }
+
 }  // namespace choco::games::rachel

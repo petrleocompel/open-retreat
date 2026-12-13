@@ -63,8 +63,8 @@ class GameController {
   // OnStartLevel: the pre-level dialog's start button. Hands the selection off once and starts the spa.
   void onStartLevel();
   // The result dialogs: retry resets the spa; Win and OnExit return to the map, which stops the clock.
-  // Win writes the level flag, the offline hiscore and leaves Continue on this level. A guru crown also lands in
-  // the user's prefs (`guru_<location><level>` and `guru_awards`) and in the hiscore row's info field.
+  // Win writes the level flag, the offline hiscore (first clear only) and leaves Continue on this level. A better
+  // guru crown upgrades prefs (`guru_<location><level>` / `guru_awards`) on replay without re-paying the hiscore.
   void onRetry();
   void onWin();
   void onExitLevel();
@@ -130,7 +130,7 @@ class GameController {
   // First visit to location 1–4 level 0: location intro comic (FUN_00476c30), then OnSkipComics → level.
   void showLocationComic(int location);
   void continueAfterLocationComic();
-  // True when prefs already mark this day won (replay). Skips guru/hiscore re-award and ending re-fire.
+  // True when prefs mark the campaign ended (endornot=2). Skips ending re-fire on Roman L10 replay.
   bool campaignEnded() const;
   // True when profiles/<user>/spa_level.txt is a mid-day snapshot of this location and level.
   bool hasMidDaySnapshot(int location, int level) const;

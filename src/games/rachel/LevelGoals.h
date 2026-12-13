@@ -36,4 +36,10 @@ LevelGoals readLevelGoals(std::string_view xml, std::string_view locationId, std
 // A threshold of 0 is not a goal. Silver needs the client threshold only; gold needs both.
 GuruAward scoreGuruAward(int nirvana, int karma, const LevelGoals& goals);
 
+// Pref / hiscore crown text ("GOLD! +75", "SILVER! +50", empty) → tier. Used for replay upgrades and the
+// final-screen golden-crown count (EXE FUN_0040d030 / with_crown needs 50 GOLD slots).
+GuruTier parseGuruTier(std::string_view text);
+int guruTierRank(GuruTier tier);  // None=0, Silver=1, Gold=2
+bool guruTierBetter(GuruTier earned, GuruTier stored);
+
 }  // namespace choco::games::rachel

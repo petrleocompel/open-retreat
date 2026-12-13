@@ -88,6 +88,13 @@ TEST_CASE("rachel module: registered, detected from settings.xml, refuses a tree
   CHECK(gold.count == 75);
   CHECK(games::rachel::scoreGuruAward(4, 499, bamboo).tier == games::rachel::GuruTier::Silver);
   CHECK(games::rachel::scoreGuruAward(3, 900, bamboo).tier == games::rachel::GuruTier::None);
+  CHECK(games::rachel::parseGuruTier("GOLD! +75") == games::rachel::GuruTier::Gold);
+  CHECK(games::rachel::parseGuruTier("SILVER! +50") == games::rachel::GuruTier::Silver);
+  CHECK(games::rachel::parseGuruTier("") == games::rachel::GuruTier::None);
+  CHECK(games::rachel::guruTierBetter(games::rachel::GuruTier::Gold, games::rachel::GuruTier::Silver));
+  CHECK(games::rachel::guruTierBetter(games::rachel::GuruTier::Silver, games::rachel::GuruTier::None));
+  CHECK_FALSE(games::rachel::guruTierBetter(games::rachel::GuruTier::Gold, games::rachel::GuruTier::Gold));
+  CHECK_FALSE(games::rachel::guruTierBetter(games::rachel::GuruTier::Silver, games::rachel::GuruTier::Gold));
 
   games::rachel::SceneDoc doc;
   std::string error;

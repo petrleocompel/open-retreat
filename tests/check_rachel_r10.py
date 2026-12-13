@@ -125,8 +125,9 @@ def pref_value(text, key, default=""):
 
 
 def pad_guru_crowns(text, want=50):
-    """Final screen shows Main Menu when crown count >= 50 (EXE FUN_0040d030 / 0x32).
-    Fill missing real day keys so GameController's guru_location0Nlevel0M count reaches want."""
+    """Final screen shows Main Menu when GOLD crown count >= 50 (EXE FUN_0040d030 / 0x32; R21).
+    Fill missing real day keys with GOLD so the menu path still exercises with_crown.
+    R21 validates earned / GOLD-only endings without this pad (`check_rachel_r21.py`)."""
     have = set()
     for line in text.splitlines():
         if line.startswith("guru_location0") and "level0" in line:

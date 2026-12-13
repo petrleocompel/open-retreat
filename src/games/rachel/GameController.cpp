@@ -244,28 +244,33 @@ void GameController::closeTrophies(int, int to) {
   else notYet(0, to);
 }
 
-// 0x477b60. without_crown (Continue → map) when fewer than 50 crown slots; else with_crown (Main Menu).
+// 0x477b60. without_crown (Continue → map) when fewer than 50 GOLD crowns; else with_crown (Main Menu).
+// Ending copy challenges the player to replay for missing golden crowns; Silver does not count.
+// EXE FUN_0040d030 tallies trophy slots == 1 (50); prefs `guru_<flag>` with GOLD are the port stand-in.
 void GameController::finalScreen(int, int) {
   SceneScreen* screen = sceneScreen(final_, "CFinalScreen", "scenes/final_screen/final_screen.sxm");
   swapTo(screen);
   Scene* scene = screen ? screen->scene() : nullptr;
   if (!scene) return;
-  int crowns = 0;
+  int gold = 0;
+  int any = 0;
   if (sdk::UserStore* users = ctx_.users.get()) {
-    // EXE FUN_0040d030 counts trophy slots; prefs `guru_<flag>` are the port's stand-in.
     for (int loc = 0; loc < 5; ++loc) {
       for (int lvl = 0; lvl < 10; ++lvl) {
         char key[40];
         std::snprintf(key, sizeof key, "guru_location0%dlevel0%d", loc, lvl);
-        if (!users->pref(key).empty()) ++crowns;
+        const std::string text = users->pref(key);
+        if (text.empty()) continue;
+        ++any;
+        if (parseGuruTier(text) == GuruTier::Gold) ++gold;
       }
     }
   }
-  const bool withCrown = crowns >= 50;
+  const bool withCrown = gold >= 50;
   if (auto* a = scene->find("without_crown")) a->visible = !withCrown;
   if (auto* b = scene->find("with_crown")) b->visible = withCrown;
   ctx_.log.write(std::string("[rachel] CFinalScreen ") + (withCrown ? "with_crown" : "without_crown") +
-                 " crowns=" + std::to_string(crowns));
+                 " gold=" + std::to_string(gold) + " crowns=" + std::to_string(any));
 }
 
 bool GameController::putPref(const std::string& key, const std::string& value) {
@@ -708,16 +713,26 @@ void GameController::onWin() {
   const bool already = levelDone(loc, lvl);
   putPref(flag, "1");
   putPref("last_score", std::to_string(karma));
-  // Replays must not double-count guru crowns or offline hiscores (R10).
-  if (!already) {
-    std::string crown;
-    if (spa_ && spa_->guruAward().tier != GuruTier::None) {
-      crown = spa_->guruAward().name + " +" + std::to_string(spa_->guruAward().count);
-      saveGuru(flag, crown);
+  // Crowns may improve on replay (ordinary→Silver/Gold, Silver→Gold). Same-or-worse tiers must not
+  // re-grant the award or re-log the offline hiscore (R10 / R21).
+  const GuruAward earned = spa_ ? spa_->guruAward() : GuruAward{};
+  GuruTier stored = GuruTier::None;
+  if (sdk::UserStore* users = ctx_.users.get()) stored = parseGuruTier(users->pref("guru_" + flag));
+  std::string crown;
+  if (earned.tier != GuruTier::None) {
+    crown = earned.name + " +" + std::to_string(earned.count);
+  }
+  const bool improved = guruTierBetter(earned.tier, stored);
+  if (improved) {
+    saveGuru(flag, crown);
+    if (already) {
+      ctx_.log.write("[rachel] crown upgrade " + flag + " → " + crown);
     }
+  }
+  if (!already) {
     if (sdk::UserStore* users = ctx_.users.get()) users->logScore(static_cast<double>(karma), flag, crown);
     ctx_.log.write("[rachel] hiscore offline " + std::to_string(karma) + " " + flag);
-  } else {
+  } else if (!improved) {
     ctx_.log.write("[rachel] replay win " + flag + " (no award re-count)");
   }
   ctx_.log.write("[rachel] saved " + flag);
